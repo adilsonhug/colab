@@ -3452,12 +3452,70 @@ function viewCaixa(){
         <td style="text-align:right"><button class="btn ghost sm" data-cxp="${x.id}">${ICO_PRINT}Imprimir</button></td></tr>`).join("")
         :`<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px">Nenhum caixa fechado ainda.</td></tr>`}</tbody>
     </table></div></div></div>
+    ${isAdmin?relMovsHTML():""}
   </div>`;
+  if(isAdmin) relMovsBind();
   $("#cx_abrir")?.addEventListener("click",()=>modalAbrirCaixa(viewCaixa));
   $("#cx_sang")?.addEventListener("click",()=>modalMovCaixa("sangria"));
   $("#cx_ref")?.addEventListener("click",()=>modalMovCaixa("reforco"));
   $("#cx_fechar")?.addEventListener("click",()=>modalFecharCaixa());
   $("#view").querySelectorAll("[data-cxp]").forEach(b=>b.addEventListener("click",()=>imprimirCaixa(CAIXAS.find(x=>x.id===+b.dataset.cxp))));
+}
+/* relatório de sangrias e reforços (todos os caixas), com filtro de período, tipo e pessoa — só administrador */
+let RMF={de:"",ate:"",tipo:"",user:""};
+function movsTodos(){
+  return CAIXAS.flatMap(c=>(c.movs||[]).map(m=>({...m,data:c.data,cx:c.id,aberto:!c.fech})))
+    .sort((a,b)=>String(b.data).localeCompare(String(a.data))||String(b.hora||"").localeCompare(String(a.hora||"")));
+}
+function relMovsLista(){
+  return movsTodos().filter(m=>(!RMF.de||m.data>=RMF.de)&&(!RMF.ate||m.data<=RMF.ate)&&(!RMF.tipo||m.tipo===RMF.tipo)&&(!RMF.user||m.user===RMF.user));
+}
+const relMovsTot=l=>({sang:+l.filter(m=>m.tipo==="sangria").reduce((t,m)=>t+m.valor,0).toFixed(2),ref:+l.filter(m=>m.tipo==="reforco").reduce((t,m)=>t+m.valor,0).toFixed(2)});
+function relMovsHTML(){
+  if(!RMF.de&&!RMF.ate){ const h=hojeISO(); RMF.de=h.slice(0,8)+"01"; RMF.ate=h; } // começa no mês atual
+  const todos=movsTodos(), l=relMovsLista(), T=relMovsTot(l), users=[...new Set(todos.map(m=>m.user).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+  return `<div class="card" style="margin-top:16px" id="rm_card"><div class="card-h"><h3>Relatório de sangrias e reforços</h3>
+      <button class="btn ghost sm" id="rm_print" style="margin-left:auto">${ICO_PRINT}Imprimir</button></div>
+    <div class="card-b" style="display:flex;flex-direction:column;gap:12px">
+      <div class="datebar" style="align-items:flex-end;flex-wrap:wrap">${pfHTML("rm",RMF)}
+        <div class="field" style="min-width:140px"><label>Tipo</label>${optSel("rm_tipo",[["sangria","Sangrias"],["reforco","Reforços"]],RMF.tipo,"Todos")}</div>
+        <div class="field" style="min-width:150px"><label>Quem fez</label>${optSel("rm_user",users,RMF.user,"Todos")}</div>
+        <button class="btn ghost sm" id="rm_mes" type="button">Este mês</button><button class="btn ghost sm" id="rm_tudo" type="button">Tudo</button>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:13px">
+        <span class="chip crit">Sangrias: ${brl(T.sang)} · ${l.filter(m=>m.tipo==="sangria").length}</span>
+        <span class="chip good">Reforços: ${brl(T.ref)} · ${l.filter(m=>m.tipo==="reforco").length}</span>
+        <span class="chip">Saldo (reforços − sangrias): ${brl(T.ref-T.sang)}</span>
+      </div>
+    </div>
+    <div class="card-b pad0"><div class="tw"><table>
+      <thead><tr><th>Data</th><th>Hora</th><th>Tipo</th><th>Motivo</th><th>Quem fez</th><th class="num">Valor</th></tr></thead>
+      <tbody>${l.length?l.map(m=>`<tr><td class="tnum">${fmtDate(m.data)}${m.aberto?`<div class="hint">caixa aberto</div>`:""}</td><td class="tnum">${esc(m.hora||"")}</td>
+        <td>${m.tipo==="sangria"?`<span class="chip crit">Sangria</span>`:`<span class="chip good">Reforço</span>`}</td>
+        <td>${esc(m.motivo||"—")}</td><td>${esc(m.user||"")}${m.lancou?`<div class="hint">lançado por ${esc(m.lancou)}</div>`:""}</td>
+        <td class="num tnum" style="color:${m.tipo==="sangria"?"var(--crit)":"var(--good)"}">${m.tipo==="sangria"?"−":"+"}${brl(m.valor)}</td></tr>`).join("")
+        :`<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">Nenhuma sangria ou reforço nesse período.</td></tr>`}</tbody>
+    </table></div></div></div>`;
+}
+function relMovsBind(){
+  const re=()=>{ const y=window.scrollY; viewCaixa(); window.scrollTo(0,y); };
+  $("#rm_de")?.addEventListener("change",e=>{RMF.de=e.target.value;re();});
+  $("#rm_ate")?.addEventListener("change",e=>{RMF.ate=e.target.value;re();});
+  $("#rm_tipo")?.addEventListener("change",e=>{RMF.tipo=e.target.value;re();});
+  $("#rm_user")?.addEventListener("change",e=>{RMF.user=e.target.value;re();});
+  $("#rm_mes")?.addEventListener("click",()=>{RMF.de="";RMF.ate="";re();});
+  $("#rm_tudo")?.addEventListener("click",()=>{ const t=movsTodos(); RMF.de=t.length?t[t.length-1].data:"2000-01-01"; RMF.ate=hojeISO(); re(); });
+  $("#rm_print")?.addEventListener("click",()=>{
+    const l=relMovsLista(), T=relMovsTot(l); if(!l.length) return toast("Nada para imprimir nesse período.");
+    imprimirRelatorio("Relatório de sangrias e reforços",`
+      <div class="meta">Emitido em ${agoraStr()} por ${esc(SESSION.name)} · ${esc(pfTxt(RMF,[RMF.tipo&&(RMF.tipo==="sangria"?"só sangrias":"só reforços"),RMF.user&&`quem fez: ${RMF.user}`]))}</div>
+      <div class="resumo"><div><small>Sangrias</small><b>${brl(T.sang)}</b></div><div><small>Reforços</small><b>${brl(T.ref)}</b></div><div><small>Lançamentos</small><b>${l.length}</b></div></div>
+      <table><thead><tr><th>Data</th><th>Hora</th><th>Tipo</th><th>Motivo</th><th>Quem fez</th><th class="n">Valor</th></tr></thead>
+      <tbody>${l.map(m=>`<tr><td>${fmtDate(m.data)}</td><td>${esc(m.hora||"")}</td><td>${m.tipo==="sangria"?"Sangria":"Reforço"}</td><td>${esc(m.motivo||"—")}</td>
+        <td>${esc(m.user||"")}${m.lancou?` (lançado por ${esc(m.lancou)})`:""}</td><td class="n">${m.tipo==="sangria"?"−":"+"}${brl(m.valor)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="5">Sangrias ${brl(T.sang)} · Reforços ${brl(T.ref)}</td><td class="n">${brl(T.ref-T.sang)}</td></tr></tfoot></table>
+      <div class="ass"><div>Responsável</div><div>Administrador</div></div>`,"portrait");
+  });
 }
 function modalAbrirCaixa(onOk,aviso){
   if(caixaAberto()){ onOk&&onOk(); return; }
