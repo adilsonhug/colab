@@ -2089,7 +2089,7 @@ function viewPDV(){
         return `<tr${rever?' style="background:var(--warn-soft)"':""}><td>${g?`<div class="pdv-cam">Item genérico</div>
           <input class="inp" data-nm="${k}" value="${esc(i.nome||"")}" placeholder="Nome da peça (ex.: Boné preto)" maxlength="80" style="padding:6px 8px;font-size:13px;font-weight:600;min-width:180px">
           <div class="hint" style="color:var(--warn);margin-top:3px">digite o nome e o preço</div>`
-          :infoProd(i.p,`<span class="hint">${i.p.qtd} em estoque</span>`)}</td>
+          :infoProd(i.p,`<span class="hint">${i.p.qtd} em estoque</span>`)+(String(i.nome||"").trim()?`<div class="hint">na venda: <b>${esc(i.nome)}</b> (veio do condicional)</div>`:"")}</td>
         <td class="num"><input class="inp cnt" type="number" min="1" data-q="${k}" value="${i.qtd}" style="width:64px"></td>
         <td class="num tnum">${g?`<input class="inp" data-pr="${k}" inputmode="decimal" value="${i.preco.toFixed(2).replace(".",",")}" title="Preço deste item genérico" style="width:86px;text-align:right;${rever?"border-color:var(--warn);":""}">`:brl(i.preco)}</td><td class="num tnum">${brl(i.qtd*i.preco)}</td>
         <td><button class="icon-btn" style="width:28px;height:28px" data-rm="${k}" title="Remover">×</button></td></tr>`;}).join("")}</tbody></table></div>`
@@ -2265,12 +2265,12 @@ function viewPDV(){
   });
   function registrarVenda(dataISO,valor,tipo,fr,func){
     cart.forEach(i=>i.p.qtd-=i.qtd);
-    const descr=cart.map(i=>`${i.qtd>1?i.qtd+" ":""}${ehGenerico(i.p)?nomeItem(i):`${i.p.nome} ${i.p.cor} ${i.p.tam}`}`).join(" + ")+(func?` — funcionário: ${func} (desconto em folha)`:"");
+    const descr=cart.map(i=>`${i.qtd>1?i.qtd+" ":""}${ehGenerico(i.p)?nomeItem(i):String(i.nome||"").trim()?i.nome.trim():`${i.p.nome} ${i.p.cor} ${i.p.tam}`}`).join(" + ")+(func?` — funcionário: ${func} (desconto em folha)`:"");
     const hora=dataISO===hojeISO()?new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):"";
     const cx=dataISO===hojeISO()?caixaAberto():null;
     // valor = o que o cliente pagou; o vale usado fica guardado à parte (não entra de novo no faturamento)
     const v={id:VENDAS.length+1,desc:descr,valor,desconto:desc(),...(fr?{frete:fr}:{}),vend:$("#v_vend").value,pay:fin.pay,...(fin.pags?{pags:fin.pags}:{}),tipo,nova:true,dataISO,hora,
-      itens:cart.map(i=>({sku:i.p.sku,qtd:i.qtd,preco:i.preco,cat:i.p.cat,...(ehGenerico(i.p)?{nome:nomeItem(i)}:{})})),cats:[...new Set(cart.map(i=>i.p.cat))],...(func?{func}:{}),
+      itens:cart.map(i=>({sku:i.p.sku,qtd:i.qtd,preco:i.preco,cat:i.p.cat,...(ehGenerico(i.p)?{nome:nomeItem(i)}:String(i.nome||"").trim()?{nome:i.nome.trim()}:{})})),cats:[...new Set(cart.map(i=>i.p.cat))],...(func?{func}:{}),
       ...(fin.vale?{vale:fin.vale}:{}),...(cx?{cx:cx.id}:{}),
       ...(fin.cli?{cli:{tel:fin.cli.tel,nome:fin.cli.nome}}:{}),...(fin.cb?{cbUsado:fin.cb}:{}),...(fin.ganho?{cbGanho:fin.ganho}:{})};
     if(fin.vale){ const d=DEVOLUCOES.find(x=>x.id===fin.vale.id); if(d) d.saldo=Math.max(0,+(d.saldo-fin.vale.valor).toFixed(2)); }
@@ -2445,7 +2445,7 @@ function viewSaidas(){
           <td><b>${esc(s.pessoa)}</b>${s.contato?`<div class="hint">${esc(s.contato)}</div>`:""}${s.obs?`<div class="hint">${esc(s.obs)}</div>`:""}</td>
           <td class="tnum">${fmtDate(s.data)}<div class="hint">${esc(s.user||"")}</div></td>
           <td class="tnum">${s.prev?fmtDate(s.prev):"—"}${ab&&s.prev?`<div class="hint" style="${atr?"color:var(--crit);font-weight:700":""}">${atr?`atrasada ${diasEntre(s.prev,hoje)} dia(s)`:s.prev===hoje?"vence hoje":`faltam ${diasEntre(hoje,s.prev)} dia(s)`}</div>`:""}</td>
-          <td style="max-width:280px"><div class="hint" style="color:var(--fg)">${s.itens.map(it=>`${it.qtd>1?it.qtd+"× ":""}${esc(it.nome)} <span style="color:var(--muted)">(${esc(it.cor||"")}${it.cor&&it.tam?" · ":""}${esc(it.tam||"")})</span>`).join("<br>")}</div></td>
+          <td style="max-width:280px"><div class="hint" style="color:var(--fg)">${s.itens.map(it=>`${it.qtd>1?it.qtd+"× ":""}${esc(it.nome)}${it.cor||it.tam?` <span style="color:var(--muted)">(${esc(it.cor||"")}${it.cor&&it.tam?" · ":""}${esc(it.tam||"")})</span>`:""}${it.preco!=null?` <span class="tnum" style="color:var(--muted)">· ${brl(it.preco)}</span>`:""}`).join("<br>")}</div></td>
           <td>${ab?`<b>${resto}</b> de ${tot} fora`:`<span class="chip good">Concluída</span>`}${vend?`<div class="hint">${vend} vendida(s)</div>`:""}${!ab&&s.fechada?`<div class="hint">${esc(s.fechada)}</div>`:""}</td>
           <td style="text-align:right">${ab?`<button class="btn sm" data-ret="${s.id}">Dar retorno</button>`:""}</td></tr>`;}).join("")
         :`<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">${SAIF==="abertas"?"Nenhuma peça fora da loja agora.":"Nenhuma saída registrada ainda."}</td></tr>`}</tbody>
@@ -2478,19 +2478,27 @@ function modalNovaSaida(){
     $("#sa_plbl").innerHTML=(c?"Cliente":"Costureira")+' <span class="req">*</span>'; $("#sa_prev").value=somaDias(c?2:7); });
   const draw=()=>{
     $("#sa_lista").innerHTML=itens.length?`<div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0"><tbody>
-      ${itens.map((x,k)=>`<tr><td><b>${esc(x.p.nome)}</b><div class="hint">${esc(corCurta(x.p))} · Tam. ${esc(x.p.tam||"—")} · ${x.p.qtd} em estoque</div></td>
-        <td class="num"><input class="inp" type="number" min="1" max="${x.p.qtd}" data-sq="${k}" value="${x.qtd}" style="width:64px"></td>
+      ${itens.map((x,k)=>`<tr><td><input class="inp" data-snm="${k}" value="${esc(x.nome)}" maxlength="80" placeholder="Nome da peça" title="Nome da peça (pode editar)" style="padding:6px 8px;font-size:13px;font-weight:700;min-width:170px">
+          <div class="hint">${ehGenerico(x.p)?"item genérico":`${esc(corCurta(x.p))} · Tam. ${esc(x.p.tam||"—")} · ${x.p.qtd} em estoque`}</div></td>
+        <td class="num"><input class="inp" data-spr="${k}" inputmode="decimal" value="${x.preco.toFixed(2).replace(".",",")}" title="Valor da peça (pode editar)" style="width:86px;text-align:right"></td>
+        <td class="num"><input class="inp" type="number" min="1" ${ehGenerico(x.p)?"":`max="${x.p.qtd}"`} data-sq="${k}" value="${x.qtd}" style="width:64px"></td>
         <td><button class="icon-btn" style="width:28px;height:28px" data-srm="${k}" title="Remover">×</button></td></tr>`).join("")}</tbody></table></div>`
       :`<div class="infobox" style="text-align:center;color:var(--muted)">Nenhuma peça ainda. Bipe as peças que vão sair.</div>`;
+    // nome e valor: guarda ao digitar (sem redesenhar, para não perder o cursor)
+    $("#sa_lista").querySelectorAll("[data-snm]").forEach(x=>x.addEventListener("input",()=>{itens[+x.dataset.snm].nome=x.value;}));
+    $("#sa_lista").querySelectorAll("[data-spr]").forEach(x=>{ x.addEventListener("focus",()=>x.select());
+      x.addEventListener("change",()=>{const it=itens[+x.dataset.spr], v=parseNum(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",",");}); });
     $("#sa_lista").querySelectorAll("[data-sq]").forEach(x=>x.addEventListener("change",()=>{const it=itens[+x.dataset.sq], q=Math.max(1,parseInt(x.value)||1);
-      if(q>it.p.qtd){err(`Só há ${it.p.qtd} un. de ${it.p.nome} em estoque.`); it.qtd=it.p.qtd;} else it.qtd=q; draw();}));
+      if(q>it.p.qtd&&!ehGenerico(it.p)){err(`Só há ${it.p.qtd} un. de ${it.p.nome} em estoque.`); it.qtd=it.p.qtd;} else it.qtd=q; draw();}));
     $("#sa_lista").querySelectorAll("[data-srm]").forEach(x=>x.addEventListener("click",()=>{itens.splice(+x.dataset.srm,1);draw();}));
   };
   const add=()=>{ const c=$("#sa_code").value.trim(); if(!c) return; $("#sa_code").value=""; err("");
     const p=acharProduto(c); if(!p) return err(`Código ${c} não cadastrado.`);
+    // item genérico: cada bipe é uma linha nova, com nome e valor próprios (não confere estoque)
+    if(ehGenerico(p)){ itens.push({p,qtd:1,nome:"",preco:+p.preco||0}); draw(); const x=$(`#sa_lista [data-snm="${itens.length-1}"]`); x?.focus(); return; }
     const it=itens.find(x=>x.p===p), ja=it?it.qtd:0;
     if(ja+1>p.qtd) return err(`Sem estoque disponível de ${p.nome} (${corCurta(p)} · ${p.tam}).`);
-    it?it.qtd++:itens.push({p,qtd:1}); draw(); $("#sa_code").focus(); };
+    it?it.qtd++:itens.push({p,qtd:1,nome:p.nome,preco:+p.preco||0}); draw(); $("#sa_code").focus(); };
   $("#sa_add").addEventListener("click",add);
   $("#sa_code").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();add();}});
   draw(); setTimeout(()=>$("#sa_pessoa")?.focus(),50);
@@ -2498,11 +2506,12 @@ function modalNovaSaida(){
     const tipo=$("#sa_tipo").value, pessoa=$("#sa_pessoa").value.trim();
     if(!pessoa) return err(tipo==="Condicional"?"Informe o nome do cliente.":"Informe o nome da costureira.");
     if(!itens.length) return err("Bipe pelo menos uma peça.");
-    const falta=itens.find(x=>x.qtd>x.p.qtd); if(falta) return err(`Estoque insuficiente de ${falta.p.nome}.`);
+    const semNome=itens.findIndex(x=>!String(x.nome||"").trim()); if(semNome>=0){ $(`#sa_lista [data-snm="${semNome}"]`)?.focus(); return err("Digite o nome da peça."); }
+    const falta=itens.find(x=>x.qtd>x.p.qtd&&!ehGenerico(x.p)); if(falta) return err(`Estoque insuficiente de ${falta.p.nome}.`);
     itens.forEach(x=>{ x.p.qtd-=x.qtd; x.p.fora=(x.p.fora||0)+x.qtd; });
     const s={id:SAIDAS.reduce((m,x)=>Math.max(m,x.id),0)+1,tipo,pessoa,contato:$("#sa_contato").value.trim(),obs:$("#sa_obs").value.trim(),
       data:hojeISO(),prev:$("#sa_prev").value||"",user:SESSION.name,
-      itens:itens.map(x=>({sku:x.p.sku,nome:x.p.nome,cor:corCurta(x.p),tam:x.p.tam,qtd:x.qtd,ret:0,vend:0}))};
+      itens:itens.map(x=>({sku:x.p.sku,nome:String(x.nome).trim(),cor:ehGenerico(x.p)?"":corCurta(x.p),tam:ehGenerico(x.p)?"":x.p.tam,qtd:x.qtd,preco:x.preco,ret:0,vend:0}))};
     SAIDAS.push(s); closeModal(); SAIF="abertas"; current="saidas"; renderNav(); route();
     toast(`${tipo==="Condicional"?"Condicional":"Saída para costureira"} registrada: ${s.itens.reduce((n,it)=>n+it.qtd,0)} peça(s) com ${pessoa}.`);
   });
@@ -2515,7 +2524,7 @@ function modalRetornoSaida(s){
     <p style="margin:0;font-size:13px;color:var(--muted)">${s.tipo} desde ${fmtDate(s.data)}. Informe o que ${func?"voltou e o que o funcionário comprou":cond?"voltou e o que o cliente comprou":"voltou da costureira"}.${func?" A compra vai para a Nova venda como <b>desconto em folha</b> e precisa da senha do administrador.":cond?" O que for comprado vai para a Nova venda.":""}</p>
     <div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0">
       <thead><tr><th>Peça</th><th class="num">Fora</th><th class="num">Voltou</th>${cond?'<th class="num">Comprou</th>':""}</tr></thead>
-      <tbody>${pend.map(x=>`<tr><td><b>${esc(x.it.nome)}</b><div class="hint">${esc(x.it.cor||"")} · Tam. ${esc(x.it.tam||"—")}</div></td>
+      <tbody>${pend.map(x=>`<tr><td><b>${esc(x.it.nome)}</b><div class="hint">${x.it.cor||x.it.tam?`${esc(x.it.cor||"")} · Tam. ${esc(x.it.tam||"—")}`:"item genérico"}${x.it.preco!=null?` · ${brl(x.it.preco)}`:""}</div></td>
         <td class="num tnum">${x.resto}</td>
         <td class="num"><input class="inp" type="number" min="0" max="${x.resto}" data-rv="${x.k}" value="${cond?0:x.resto}" style="width:60px"></td>
         ${cond?`<td class="num"><input class="inp" type="number" min="0" max="${x.resto}" data-rc="${x.k}" value="0" style="width:60px"></td>`:""}</tr>`).join("")}</tbody></table></div>
@@ -2537,12 +2546,15 @@ function modalRetornoSaida(s){
     mov.forEach(m=>{ const n=m.v+m.c; if(!n) return;
       m.it.ret=(m.it.ret||0)+m.v; m.it.vend=(m.it.vend||0)+m.c;
       const p=ESTOQUE.find(x=>x.sku===m.it.sku);
-      if(p){ p.qtd+=n; p.fora=Math.max(0,(p.fora||0)-n); if(m.c) vendidas.push({p,qtd:m.c}); } // comprado volta ao estoque e sai pela venda normal
+      if(p){ p.qtd+=n; p.fora=Math.max(0,(p.fora||0)-n); if(m.c) vendidas.push({p,qtd:m.c,preco:m.it.preco!=null?m.it.preco:p.preco,nome:m.it.nome}); } // comprado volta ao estoque e sai pela venda normal
     });
     if(!saiAberta(s)) s.fechada=`Concluída em ${agoraStr()}`;
     closeModal();
     if(vendidas.length){
-      vendidas.forEach(({p,qtd})=>{const it=PDV.cart.find(i=>i.p===p); it?it.qtd+=qtd:PDV.cart.push({p,qtd,preco:p.preco});});
+      // valor combinado na saída vai para a venda; item genérico entra em linha própria, com o nome digitado
+      vendidas.forEach(({p,qtd,preco,nome})=>{ if(ehGenerico(p)){ for(let n=0;n<qtd;n++) PDV.cart.push({p,qtd:1,preco,nome}); return; }
+        const nm=String(nome||"").trim()&&nome.trim()!==p.nome?nome.trim():"";
+        const it=PDV.cart.find(i=>i.p===p&&i.preco===preco&&(i.nome||"")===nm); it?it.qtd+=qtd:PDV.cart.push({p,qtd,preco,...(nm?{nome:nm}:{})}); });
       PDV.ultima=null; if(func) PDV.pref={pay:PAG_FOLHA,func:s.pessoa}; // já abre com desconto em folha e o funcionário
       current="pdv"; renderNav(); route();
       toast(`Peças compradas por ${s.pessoa} foram para a Nova venda. Finalize a venda.`);
