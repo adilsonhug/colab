@@ -2418,6 +2418,9 @@ let SAIF="abertas";
 const saiResto=it=>it.qtd-(it.ret||0)-(it.vend||0);           // peças desse item que ainda estão fora
 const saiAberta=s=>s.itens.some(it=>saiResto(it)>0);
 const saiAtrasada=s=>saiAberta(s)&&s.prev&&s.prev<hojeISO();
+// valor de uma peça da saída: o combinado na saída; saídas antigas usam o preço do cadastro
+const saiPreco=it=>it.preco!=null?+it.preco:(+(ESTOQUE.find(x=>x.sku===it.sku)||{}).preco||0);
+const saiTotal=(s,f=it=>it.qtd)=>+s.itens.reduce((t,it)=>t+f(it)*saiPreco(it),0).toFixed(2);
 const diasEntre=(a,b)=>Math.round((new Date(b+"T12:00")-new Date(a+"T12:00"))/864e5);
 function viewSaidas(){
   const abertas=SAIDAS.filter(saiAberta);
@@ -2445,7 +2448,8 @@ function viewSaidas(){
           <td><b>${esc(s.pessoa)}</b>${s.contato?`<div class="hint">${esc(s.contato)}</div>`:""}${s.obs?`<div class="hint">${esc(s.obs)}</div>`:""}</td>
           <td class="tnum">${fmtDate(s.data)}<div class="hint">${esc(s.user||"")}</div></td>
           <td class="tnum">${s.prev?fmtDate(s.prev):"—"}${ab&&s.prev?`<div class="hint" style="${atr?"color:var(--crit);font-weight:700":""}">${atr?`atrasada ${diasEntre(s.prev,hoje)} dia(s)`:s.prev===hoje?"vence hoje":`faltam ${diasEntre(hoje,s.prev)} dia(s)`}</div>`:""}</td>
-          <td style="max-width:280px"><div class="hint" style="color:var(--fg)">${s.itens.map(it=>`${it.qtd>1?it.qtd+"× ":""}${esc(it.nome)}${it.cor||it.tam?` <span style="color:var(--muted)">(${esc(it.cor||"")}${it.cor&&it.tam?" · ":""}${esc(it.tam||"")})</span>`:""}${it.preco!=null?` <span class="tnum" style="color:var(--muted)">· ${brl(it.preco)}</span>`:""}`).join("<br>")}</div></td>
+          <td style="max-width:280px"><div class="hint" style="color:var(--fg)">${s.itens.map(it=>`${it.qtd>1?it.qtd+"× ":""}${esc(it.nome)}${it.cor||it.tam?` <span style="color:var(--muted)">(${esc(it.cor||"")}${it.cor&&it.tam?" · ":""}${esc(it.tam||"")})</span>`:""}${it.preco!=null?` <span class="tnum" style="color:var(--muted)">· ${brl(it.preco)}</span>`:""}`).join("<br>")}</div>
+            <div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--border);font-size:13px"><b>Total: <span class="tnum">${brl(saiTotal(s))}</span></b>${ab&&saiTotal(s,saiResto)!==saiTotal(s)?` <span class="hint">· ainda fora: ${brl(saiTotal(s,saiResto))}</span>`:""}</div></td>
           <td>${ab?`<b>${resto}</b> de ${tot} fora`:`<span class="chip good">Concluída</span>`}${vend?`<div class="hint">${vend} vendida(s)</div>`:""}${!ab&&s.fechada?`<div class="hint">${esc(s.fechada)}</div>`:""}</td>
           <td style="text-align:right">${ab?`<button class="btn sm" data-ret="${s.id}">Dar retorno</button>`:""}</td></tr>`;}).join("")
         :`<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">${SAIF==="abertas"?"Nenhuma peça fora da loja agora.":"Nenhuma saída registrada ainda."}</td></tr>`}</tbody>
@@ -2482,12 +2486,14 @@ function modalNovaSaida(){
           <div class="hint">${ehGenerico(x.p)?"item genérico":`${esc(corCurta(x.p))} · Tam. ${esc(x.p.tam||"—")} · ${x.p.qtd} em estoque`}</div></td>
         <td class="num"><input class="inp" data-spr="${k}" inputmode="decimal" value="${x.preco.toFixed(2).replace(".",",")}" title="Valor da peça (pode editar)" style="width:86px;text-align:right"></td>
         <td class="num"><input class="inp" type="number" min="1" ${ehGenerico(x.p)?"":`max="${x.p.qtd}"`} data-sq="${k}" value="${x.qtd}" style="width:64px"></td>
-        <td><button class="icon-btn" style="width:28px;height:28px" data-srm="${k}" title="Remover">×</button></td></tr>`).join("")}</tbody></table></div>`
+        <td><button class="icon-btn" style="width:28px;height:28px" data-srm="${k}" title="Remover">×</button></td></tr>`).join("")}</tbody></table></div>
+      <div id="sa_tot" style="text-align:right;font-weight:800;font-size:14px;margin-top:6px"></div>`
       :`<div class="infobox" style="text-align:center;color:var(--muted)">Nenhuma peça ainda. Bipe as peças que vão sair.</div>`;
+    const tot=()=>{ const e=$("#sa_tot"); if(e) e.textContent=`Total: ${brl(itens.reduce((t,x)=>t+x.qtd*x.preco,0))}`; }; tot();
     // nome e valor: guarda ao digitar (sem redesenhar, para não perder o cursor)
     $("#sa_lista").querySelectorAll("[data-snm]").forEach(x=>x.addEventListener("input",()=>{itens[+x.dataset.snm].nome=x.value;}));
     $("#sa_lista").querySelectorAll("[data-spr]").forEach(x=>{ x.addEventListener("focus",()=>x.select());
-      x.addEventListener("change",()=>{const it=itens[+x.dataset.spr], v=parseNum(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",",");}); });
+      x.addEventListener("change",()=>{const it=itens[+x.dataset.spr], v=parseNum(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",","); tot();}); });
     $("#sa_lista").querySelectorAll("[data-sq]").forEach(x=>x.addEventListener("change",()=>{const it=itens[+x.dataset.sq], q=Math.max(1,parseInt(x.value)||1);
       if(q>it.p.qtd&&!ehGenerico(it.p)){err(`Só há ${it.p.qtd} un. de ${it.p.nome} em estoque.`); it.qtd=it.p.qtd;} else it.qtd=q; draw();}));
     $("#sa_lista").querySelectorAll("[data-srm]").forEach(x=>x.addEventListener("click",()=>{itens.splice(+x.dataset.srm,1);draw();}));
