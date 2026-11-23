@@ -2446,18 +2446,63 @@ function viewSaidas(){
         return `<tr${atr?' style="background:var(--crit-soft)"':""}>
           <td>${s.tipo==="Funcionário"?`<span class="chip" style="color:#7a4cc2;background:#7a4cc222">Funcionário</span>`:`<span class="chip ${s.tipo==="Condicional"?"info":"warn"}">${s.tipo==="Condicional"?"Condicional":"Costureira"}</span>`}</td>
           <td><b>${esc(s.pessoa)}</b>${s.contato?`<div class="hint">${esc(s.contato)}</div>`:""}${s.obs?`<div class="hint">${esc(s.obs)}</div>`:""}</td>
-          <td class="tnum">${fmtDate(s.data)}<div class="hint">${esc(s.user||"")}</div></td>
+          <td class="tnum">${fmtDate(s.data)}<div class="hint">${esc(s.user||"")}</div>${s.editada?`<div class="hint" title="Editada em ${esc(s.editada)}">✎ editada</div>`:""}</td>
           <td class="tnum">${s.prev?fmtDate(s.prev):"—"}${ab&&s.prev?`<div class="hint" style="${atr?"color:var(--crit);font-weight:700":""}">${atr?`atrasada ${diasEntre(s.prev,hoje)} dia(s)`:s.prev===hoje?"vence hoje":`faltam ${diasEntre(hoje,s.prev)} dia(s)`}</div>`:""}</td>
           <td style="max-width:280px"><div class="hint" style="color:var(--fg)">${s.itens.map(it=>`${it.qtd>1?it.qtd+"× ":""}${esc(it.nome)}${it.cor||it.tam?` <span style="color:var(--muted)">(${esc(it.cor||"")}${it.cor&&it.tam?" · ":""}${esc(it.tam||"")})</span>`:""}${it.preco!=null?` <span class="tnum" style="color:var(--muted)">· ${brl(it.preco)}</span>`:""}`).join("<br>")}</div>
             <div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--border);font-size:13px"><b>Total: <span class="tnum">${brl(saiTotal(s))}</span></b>${ab&&saiTotal(s,saiResto)!==saiTotal(s)?` <span class="hint">· ainda fora: ${brl(saiTotal(s,saiResto))}</span>`:""}</div></td>
           <td>${ab?`<b>${resto}</b> de ${tot} fora`:`<span class="chip good">Concluída</span>`}${vend?`<div class="hint">${vend} vendida(s)</div>`:""}${!ab&&s.fechada?`<div class="hint">${esc(s.fechada)}</div>`:""}</td>
-          <td style="text-align:right">${ab?`<button class="btn sm" data-ret="${s.id}">Dar retorno</button>`:""}</td></tr>`;}).join("")
+          <td style="text-align:right"><div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">${ab?`<button class="btn sm" data-ret="${s.id}">Dar retorno</button>`:""}<button class="btn ghost sm" data-sed="${s.id}" title="Editar datas, cliente e valores (senha do administrador)">🔒 Editar</button></div></td></tr>`;}).join("")
         :`<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">${SAIF==="abertas"?"Nenhuma peça fora da loja agora.":"Nenhuma saída registrada ainda."}</td></tr>`}</tbody>
     </table></div></div></div>
   </div>`;
   $("#sai_nova").addEventListener("click",()=>modalNovaSaida());
   $("#sai_f").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;SAIF=b.dataset.f;viewSaidas();});
   $("#view").querySelectorAll("[data-ret]").forEach(b=>b.addEventListener("click",()=>modalRetornoSaida(SAIDAS.find(s=>s.id===+b.dataset.ret))));
+  $("#view").querySelectorAll("[data-sed]").forEach(b=>b.addEventListener("click",()=>{ const s=SAIDAS.find(x=>x.id===+b.dataset.sed);
+    askAdminPw(()=>modalEditarSaida(s),"Editar a saída de peças. Confirme com a senha do administrador."); }));
+}
+// editar uma saída já registrada (datas, cliente, observação, nome e valor das peças). A quantidade não muda aqui: mexe no estoque.
+function modalEditarSaida(s){
+  if(!s) return;
+  const tipos=[...new Set(["Condicional","Costureira",s.tipo])];
+  modal(`<h3>Editar saída — ${esc(s.pessoa)}</h3>
+    <div class="g g2">
+      <div class="field"><label>Tipo</label><select class="inp" id="es_tipo">${tipos.map(t=>`<option ${t===s.tipo?"selected":""}>${esc(t)}</option>`).join("")}</select></div>
+      <div class="field"><label>Data da saída</label><input class="inp" id="es_data" type="date" value="${esc(s.data||"")}"></div>
+    </div>
+    <div class="g g2">
+      <div class="field"><label>Previsão de retorno</label><input class="inp" id="es_prev" type="date" value="${esc(s.prev||"")}"></div>
+      <div class="field"><label>Telefone</label><input class="inp" id="es_contato" value="${esc(s.contato||"")}" inputmode="tel"></div>
+    </div>
+    <div class="field"><label>${s.tipo==="Costureira"?"Costureira":"Cliente"} <span class="req">*</span></label><input class="inp" id="es_pessoa" value="${esc(s.pessoa||"")}"></div>
+    <div class="field"><label>Observação</label><input class="inp" id="es_obs" value="${esc(s.obs||"")}"></div>
+    <div class="field"><label>Peças</label>
+      <div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0">
+        <thead><tr><th>Nome</th><th class="num">Valor (R$)</th><th class="num">Qtd.</th></tr></thead>
+        <tbody>${s.itens.map((it,k)=>`<tr><td><input class="inp" data-enm="${k}" value="${esc(it.nome||"")}" maxlength="80" style="padding:6px 8px;font-size:13px;min-width:170px">
+            <div class="hint">${it.cor||it.tam?`${esc(it.cor||"")}${it.cor&&it.tam?" · ":""}${esc(it.tam||"")}`:"item genérico"}${it.ret||it.vend?` · ${it.ret||0} voltou, ${it.vend||0} comprada(s)`:""}</div></td>
+          <td class="num"><input class="inp" data-epr="${k}" inputmode="decimal" value="${saiPreco(it).toFixed(2).replace(".",",")}" style="width:90px;text-align:right"></td>
+          <td class="num tnum">${it.qtd}</td></tr>`).join("")}</tbody></table></div>
+      <div class="hint">A quantidade não muda aqui (ela mexe no estoque): use “Dar retorno” para registrar o que voltou ou foi comprado.</div></div>
+    <div id="es_tot" style="text-align:right;font-weight:800;font-size:14px"></div>
+    <div class="err" id="es_err"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="es_ok">Salvar alterações</button></div>`,"wide");
+  const precos=()=>s.itens.map((it,k)=>parseNum($(`[data-epr="${k}"]`).value));
+  const tot=()=>{ const ps=precos(); $("#es_tot").textContent=`Total: ${brl(s.itens.reduce((t,it,k)=>t+it.qtd*(isNaN(ps[k])?0:ps[k]),0))}`; };
+  $("#modalHost").querySelectorAll("[data-epr]").forEach(x=>{ x.addEventListener("focus",()=>x.select()); x.addEventListener("input",tot); }); tot();
+  $("#es_ok").addEventListener("click",()=>{
+    const err=t=>$("#es_err").textContent=t;
+    const pessoa=$("#es_pessoa").value.trim(), data=$("#es_data").value, prev=$("#es_prev").value, ps=precos();
+    if(!pessoa) return err("Informe o nome.");
+    if(!data) return err("Informe a data da saída.");
+    if(prev&&prev<data) return err("A previsão de retorno não pode ser antes da data da saída.");
+    const kNm=s.itens.findIndex((it,k)=>!$(`[data-enm="${k}"]`).value.trim()); if(kNm>=0) return err("Toda peça precisa de um nome.");
+    const kPr=ps.findIndex(v=>isNaN(v)||v<0); if(kPr>=0) return err("Confira os valores das peças.");
+    Object.assign(s,{tipo:$("#es_tipo").value,data,prev,pessoa,contato:$("#es_contato").value.trim(),obs:$("#es_obs").value.trim(),
+      editada:`${agoraStr()} · ${SESSION.name}`});
+    s.itens.forEach((it,k)=>{ it.nome=$(`[data-enm="${k}"]`).value.trim(); it.preco=+ps[k].toFixed(2); });
+    closeModal(); viewSaidas(); toast("Saída alterada.");
+  });
 }
 function modalNovaSaida(){
   const itens=[]; // {p, qtd}
