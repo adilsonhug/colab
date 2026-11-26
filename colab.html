@@ -2025,7 +2025,9 @@ function viewPDV(){
   const valeSel=()=>{const id=+($("#v_vale")?.value||0); return id?DEVOLUCOES.find(d=>d.id===id)||null:null;};
   const valeUso=()=>{const d=valeSel(); return d?+Math.min(d.saldo,cheio()).toFixed(2):0;};
   // cliente (opcional): com telefone válido mostra o histórico, o cashback disponível e quanto vai ganhar
-  const telV=()=>telNum($("#v_tel").value), cliV=()=>telOk(telV())?clienteDe(telV()):null;
+  // telefone da venda: se o cliente já existe (mesmo escrito diferente), usa o telefone do cadastro para o cashback bater
+  const telV=()=>{ const t=telNum($("#v_tel").value); if(!telOk(t)) return t; const c=clienteAchado(t); return c&&telOk(c.tel)?c.tel:t; },
+    cliV=()=>telOk(telV())?clienteAchado(telV()):null;
   let usaCb=false;
   const cbSaldoV=()=>telOk(telV())?cashSaldo(telV()):0;
   const cbUso=()=>usaCb?+Math.min(cbSaldoV(),cheio()-valeUso()).toFixed(2):0;
@@ -2065,11 +2067,11 @@ function viewPDV(){
     const box=$("#v_cliinfo"), t=telV(); if(!box) return;
     if(!t){ usaCb=false; box.innerHTML=""; return; }
     if(!telOk(t)){ usaCb=false; box.innerHTML=`<span class="hint">Digite o telefone com DDD para registrar o cliente e o cashback.</span>`; return; }
-    const c=clienteDe(t), comp=c?comprasDe(t):[], sd=cashSaldo(t);
+    const c=clienteAchado(t), comp=c?comprasDe(t):[], sd=cashSaldo(t);
     if(!sd) usaCb=false;
     const venc=cashDisp(t).map(x=>x.validade).sort()[0];
     box.innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        ${c?`<span class="chip good">Cliente cadastrado · ${comp.length} compra(s)${comp.length?` · última ${fmtDate(comp[comp.length-1].dataISO)}`:""}</span>`:`<span class="chip info">Cliente novo</span>`}
+        ${c?`<span class="chip good">${c.semCadastro?"Cliente já comprou":"Cliente cadastrado"}${c.nome?` · ${esc(c.nome)}`:""} · ${comp.length} compra(s)${comp.length?` · última ${fmtDate(comp[comp.length-1].dataISO)}`:""}</span>`:`<span class="chip info">Cliente novo</span>`}
         ${sd?`<label style="display:flex;gap:6px;align-items:center;font-weight:700;color:#b8860b;cursor:pointer"><input type="checkbox" id="v_usacb" ${usaCb?"checked":""} style="width:16px;height:16px">Usar cashback ${brl(sd)}</label><span class="hint">vence ${fmtDate(venc)}</span>`:""}
       </div>
       <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="v_promo" ${c&&c.promo?"checked":""} style="width:16px;height:16px">Cliente aceita receber promoções (WhatsApp)</label>
@@ -2181,7 +2183,12 @@ function viewPDV(){
   $("#v_desc").addEventListener("input",()=>{descModo="brl";draw();});
   $("#v_frete").addEventListener("input",draw);
   $("#v_vale")?.addEventListener("change",draw);
-  $("#v_tel").addEventListener("input",()=>{ drawCli(); const c=cliV(); if(c&&c.nome&&!$("#v_cli").value.trim()) $("#v_cli").value=c.nome; draw(); });
+  // achou o cliente pelo telefone: já preenche o nome (troca se o nome foi preenchido automático por outro telefone)
+  let nomeAuto="";
+  $("#v_tel").addEventListener("input",()=>{ drawCli(); const c=cliV(), cur=$("#v_cli").value.trim();
+    if(c&&c.nome&&(!cur||cur===nomeAuto)){ $("#v_cli").value=c.nome; nomeAuto=c.nome; }
+    else if(!c&&cur&&cur===nomeAuto){ $("#v_cli").value=""; nomeAuto=""; }
+    draw(); });
   $("#v_tel").addEventListener("blur",()=>{ const t=telV(); if(telOk(t)) $("#v_tel").value=telFmt(t); });
   $("#v_pay").addEventListener("change",draw);
   $("#v_splitbtn").addEventListener("click",()=>{ const p=$("#v_pay").value===PAG_FOLHA?"Pix":$("#v_pay").value;
@@ -2828,8 +2835,14 @@ const telNum=s=>{let d=String(s||"").replace(/\D/g,""); if(d.length>11&&d.starts
 const telOk=t=>/^\d{10,11}$/.test(t||"");
 const telFmt=t=>{t=telNum(t); return t.length===11?`(${t.slice(0,2)}) ${t.slice(2,7)}-${t.slice(7)}`:t.length===10?`(${t.slice(0,2)}) ${t.slice(2,6)}-${t.slice(6)}`:t;};
 const somaDiasISO=(iso,n)=>{const d=new Date(iso+"T12:00"); d.setDate(d.getDate()+n); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;};
-const clienteDe=tel=>CLIENTES.find(c=>c.tel===tel)||null;
-const comprasDe=tel=>VENDAS.filter(v=>v.cli&&v.cli.tel===tel).sort((a,b)=>a.dataISO.localeCompare(b.dataISO)||(a.hora||"").localeCompare(b.hora||""));
+// mesmo telefone mesmo escrito diferente: com/sem 55, com/sem o 9 da frente (mesmo DDD + últimos 8 dígitos)
+const telEq=(a,b)=>{ a=telNum(a); b=telNum(b); return !!a&&(a===b||(a.length>=10&&b.length>=10&&a.slice(0,2)===b.slice(0,2)&&a.slice(-8)===b.slice(-8))); };
+const clienteDe=tel=>CLIENTES.find(c=>c.tel===tel)||CLIENTES.find(c=>telEq(c.tel,tel))||null;
+// cliente pelo telefone: cadastro; se não tiver cadastro mas já comprou, usa o nome da última compra
+const clienteAchado=tel=>{ const c=clienteDe(tel); if(c) return c;
+  const v=VENDAS.filter(x=>x.cli&&telEq(x.cli.tel,tel)).sort((a,b)=>String(a.dataISO).localeCompare(String(b.dataISO))).pop();
+  return v?{tel:telOk(v.cli.tel)?v.cli.tel:telNum(tel),nome:v.cli.nome||"",semCadastro:true}:null; };
+const comprasDe=tel=>VENDAS.filter(v=>v.cli&&telEq(v.cli.tel,tel)).sort((a,b)=>a.dataISO.localeCompare(b.dataISO)||(a.hora||"").localeCompare(b.hora||""));
 const cashDisp=tel=>CASHBACKS.filter(c=>c.tel===tel&&c.saldo>0.009&&c.validade>=hojeISO());
 const cashSaldo=tel=>+cashDisp(tel).reduce((s,c)=>s+c.saldo,0).toFixed(2);
 // grava/atualiza o cliente; o "aceita promoções" só é ligado (desmarcar é feito na aba Clientes)
