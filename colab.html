@@ -2185,10 +2185,12 @@ function viewPDV(){
   $("#v_vale")?.addEventListener("change",draw);
   // achou o cliente pelo telefone: já preenche o nome (troca se o nome foi preenchido automático por outro telefone)
   let nomeAuto="";
-  $("#v_tel").addEventListener("input",()=>{ drawCli(); const c=cliV(), cur=$("#v_cli").value.trim();
+  const achaCli=()=>{ drawCli(); const c=cliV(), cur=$("#v_cli").value.trim();
     if(c&&c.nome&&(!cur||cur===nomeAuto)){ $("#v_cli").value=c.nome; nomeAuto=c.nome; }
     else if(!c&&cur&&cur===nomeAuto){ $("#v_cli").value=""; nomeAuto=""; }
-    draw(); });
+    draw(); };
+  // "change" também: o preenchimento automático do navegador às vezes não avisa o "input"
+  $("#v_tel").addEventListener("input",achaCli); $("#v_tel").addEventListener("change",achaCli);
   $("#v_tel").addEventListener("blur",()=>{ const t=telV(); if(telOk(t)) $("#v_tel").value=telFmt(t); });
   $("#v_pay").addEventListener("change",draw);
   $("#v_splitbtn").addEventListener("click",()=>{ const p=$("#v_pay").value===PAG_FOLHA?"Pix":$("#v_pay").value;
