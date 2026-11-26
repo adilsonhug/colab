@@ -2245,13 +2245,17 @@ function viewPDV(){
         ${fin.cli?`<div style="display:flex;justify-content:space-between"><span style="color:var(--muted)">Cliente</span><b>${esc(fin.cli.nome||"—")} · ${esc(telFmt(fin.cli.tel))}</b></div>`:""}
       </div>
       <div class="total-bar"><span>${fin.vale||fin.cb?"A pagar":"Total"} · ${pecas} peça(s)</span><b class="tnum">${brl(valor)}</b></div>
-      ${fin.ganho?`<div class="hint" style="color:#b8860b;font-weight:700">O cliente ganha ${brl(fin.ganho)} de cashback para usar até ${fmtDate(somaDiasISO(hojeISO(),CONFIG.cashDias))}.</div>`:""}
+      ${fin.ganho?`<div class="hint" id="cf_cbtxt" style="color:#b8860b;font-weight:700">O cliente ganha ${brl(fin.ganho)} de cashback para usar até ${fmtDate(somaDiasISO(hojeISO(),CONFIG.cashDias))}.</div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="cf_semcb" style="width:17px;height:17px">🚫 Não gerar cashback nesta venda</label>`:""}
       ${fin.cli&&pay!==PAG_FOLHA?`<label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="cf_wa" checked style="width:17px;height:17px">💬 Enviar agradecimento${fin.ganho||cashSaldo(fin.cli.tel)?" e o cashback":""} pelo WhatsApp</label>`:""}
       ${pay===PAG_FOLHA?`<div class="field"><label>Funcionário (desconto em folha) <span class="req">*</span></label><select class="inp" id="cf_func"><option value="">Selecione…</option>${USERS.filter(u=>u.ativo!==false).map(u=>`<option ${PDV.pref&&PDV.pref.func===u.name?"selected":""}>${esc(u.name)}</option>`).join("")}</select></div>`:""}
       <div class="err" id="cf_err" style="min-height:0"></div>
       <div class="row"><button class="btn ghost" data-close>Voltar</button><button class="btn" id="cf_ok">${pay===PAG_FOLHA?"🔒 Confirmar (senha do administrador)":"Confirmar venda"}</button></div>`,"wide");
     setTimeout(()=>$("#cf_ok")?.focus(),30);
+    $("#cf_semcb")?.addEventListener("change",e=>{ const t=$("#cf_cbtxt"); if(t){ t.style.textDecoration=e.target.checked?"line-through":""; t.style.opacity=e.target.checked?.5:1; } });
     $("#cf_ok").addEventListener("click",()=>{
+      // "não gerar cashback": a venda sai sem cashback para o cliente
+      if($("#cf_semcb")?.checked){ fin.ganho=0; fin.semCb=true; }
       // venda para funcionário: escolhe quem e sempre pede a senha do administrador
       if(pay===PAG_FOLHA){
         const func=$("#cf_func").value; if(!func) return $("#cf_err").textContent="Escolha o funcionário que vai ter o desconto em folha.";
@@ -2272,7 +2276,7 @@ function viewPDV(){
     const v={id:VENDAS.length+1,desc:descr,valor,desconto:desc(),...(fr?{frete:fr}:{}),vend:$("#v_vend").value,pay:fin.pay,...(fin.pags?{pags:fin.pags}:{}),tipo,nova:true,dataISO,hora,
       itens:cart.map(i=>({sku:i.p.sku,qtd:i.qtd,preco:i.preco,cat:i.p.cat,...(ehGenerico(i.p)?{nome:nomeItem(i)}:String(i.nome||"").trim()?{nome:i.nome.trim()}:{})})),cats:[...new Set(cart.map(i=>i.p.cat))],...(func?{func}:{}),
       ...(fin.vale?{vale:fin.vale}:{}),...(cx?{cx:cx.id}:{}),
-      ...(fin.cli?{cli:{tel:fin.cli.tel,nome:fin.cli.nome}}:{}),...(fin.cb?{cbUsado:fin.cb}:{}),...(fin.ganho?{cbGanho:fin.ganho}:{})};
+      ...(fin.cli?{cli:{tel:fin.cli.tel,nome:fin.cli.nome}}:{}),...(fin.cb?{cbUsado:fin.cb}:{}),...(fin.ganho?{cbGanho:fin.ganho}:{}),...(fin.semCb?{semCb:true}:{})};
     if(fin.vale){ const d=DEVOLUCOES.find(x=>x.id===fin.vale.id); if(d) d.saldo=Math.max(0,+(d.saldo-fin.vale.valor).toFixed(2)); }
     if(fin.cli){
       salvaCliente(fin.cli.tel,fin.cli.nome,fin.cli.promo);
