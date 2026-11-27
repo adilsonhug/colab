@@ -3847,22 +3847,26 @@ function carregaZXing(){
 }
 // lê os códigos de barras das fotos (varre a imagem em pedaços, porque o leitor acha um código por vez)
 // e devolve como linhas de texto na posição de cada código, para juntar com o OCR
-async function barrasLinhas(cvs){
+async function barrasLinhas(cvs,prog,limite=25000){
   let Z; try{ Z=await carregaZXing(); }catch(e){ return []; }
   const hints=new Map(); hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.CODE_128]); hints.set(Z.DecodeHintType.TRY_HARDER,true);
-  const rd=new Z.MultiFormatOneDReader(hints), out=[];
-  for(let k=0;k<cvs.length;k++){ const cv=cvs[k], W=cv.width, H=cv.height, ach=[];
-    for(const n of [1,2,3,4,5]){ const tw=Math.round(W/n), th=Math.round(H/n);
+  const rd=new Z.MultiFormatOneDReader(hints), out=[], NS=[1,2,3,4];
+  const total=cvs.length*NS.reduce((t,n)=>t+(2*n-1)**2,0); let feitos=0, ult=0;
+  for(let k=0;k<cvs.length;k++){ const cv=cvs[k], W=cv.width, H=cv.height, ach=[], ti=Date.now();
+    for(const n of NS){ const tw=Math.round(W/n), th=Math.round(H/n), z=Math.min(1,800/Math.max(tw,th)), cw=Math.round(tw*z), chh=Math.round(th*z);
+      const c=document.createElement("canvas"); c.width=cw; c.height=chh; const cx=c.getContext("2d",{willReadFrequently:true});
       for(let i=0;i<=2*(n-1);i++) for(let j=0;j<=2*(n-1);j++){
-        const x0=Math.round(i*tw/2), y0=Math.round(j*th/2), c=document.createElement("canvas"); c.width=tw; c.height=th;
-        c.getContext("2d").drawImage(cv,x0,y0,tw,th,0,0,tw,th);
+        if(Date.now()-ti>limite) break;
+        const x0=Math.round(i*tw/2), y0=Math.round(j*th/2); feitos++;
+        cx.drawImage(cv,x0,y0,tw,th,0,0,cw,chh);
+        if(Date.now()-ult>250){ ult=Date.now(); if(prog) prog(feitos/total); await new Promise(r=>setTimeout(r,0)); }
         try{ const r=rd.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c))),hints);
-          const pts=r.getResultPoints().map(p=>[p.getX()+x0,p.getY()+y0]), xs=pts.map(p=>p[0]);
+          const pts=r.getResultPoints().map(p=>[p.getX()/z+x0,p.getY()/z+y0]), xs=pts.map(p=>p[0]);
           const a={v:r.getText(),x0:Math.min(...xs),x1:Math.max(...xs),y:pts.reduce((t,p)=>t+p[1],0)/pts.length}, lg=Math.max(20,a.x1-a.x0);
           if(!ach.some(b=>b.v===a.v&&Math.abs((b.x0+b.x1)/2-(a.x0+a.x1)/2)<lg&&Math.abs(b.y-a.y)<lg)) ach.push(a);
         }catch(e){}
         if(rd.reset) rd.reset(); }
-      await new Promise(r=>setTimeout(r,0)); }
+      }
     // códigos na mesma altura = mesma "linha" (etiquetas lado a lado)
     ach.sort((a,b)=>a.y-b.y).forEach(a=>{ const lg=Math.max(20,a.x1-a.x0);
       let l=out.find(l=>l.img===k&&Math.abs(-l.y-a.y)<lg*0.35);
@@ -4189,7 +4193,7 @@ function viewImportar(){
       er.style.color="var(--muted)";
       try{ const cvs=await fotosCanvas(fotos), ls=await ocrLinhas(cvs,(p,k,n)=>er.textContent=n?`Lendo a foto ${k} de ${n}… (a primeira vez demora um pouco)`:`Lendo a foto… ${Math.round(p*100)}%`);
         er.textContent="Lendo os códigos de barras…";
-        const et=lerEtiquetas(ls.concat(await barrasLinhas(cvs))); if(!et) throw new Error("Não encontrei etiquetas nas fotos (código de barras ou Cód.). Tire a foto mais de perto, com boa luz.");
+        const et=lerEtiquetas(ls.concat(await barrasLinhas(cvs,p=>er.textContent=`Lendo os códigos de barras… ${Math.round(p*100)}%`))); if(!et) throw new Error("Não encontrei etiquetas nas fotos (código de barras ou Cód.). Tire a foto mais de perto, com boa luz.");
         IMP=combinaEtiquetas(IMP,et); viewImportar(); }
       catch(x){ er.style.color=""; er.textContent=x.message||"Não consegui ler as fotos."; } }); }
   $("#im_ok").addEventListener("click",()=>{
@@ -4269,7 +4273,7 @@ function impInicio(){
           nota=lerPDF(await ocrLinhas(await pdfRender(buf.slice(0)),prog),"PDF escaneado (lido da imagem)"); } }
       else if(doc) nota=lerXML(await doc.text());
       if(fotos.length){ msg(fotos.length>1?`Lendo ${fotos.length} fotos…`:"Lendo a foto…"); const cvs=await fotosCanvas(fotos), ls=await ocrLinhas(cvs,prog), tx=ls.map(l=>l.txt).join("\n");
-        const comBarras=async()=>{ msg("Lendo os códigos de barras…"); return ls.concat(await barrasLinhas(cvs)); };
+        const comBarras=async()=>{ msg("Lendo os códigos de barras…"); return ls.concat(await barrasLinhas(cvs,p=>msg(`Lendo os códigos de barras… ${Math.round(p*100)}%`))); };
         if(nota){ const et=lerEtiquetas(await comBarras()); if(!et) throw new Error("Li o documento, mas não encontrei etiquetas nas fotos (código de barras ou Cód.). Tire a foto mais de perto, com boa luz.");
           nota=combinaEtiquetas(nota,et); }
         else { if(/\bCOLAB\b/i.test(tx)||(/\bTam\b/i.test(tx)&&/\bC[óo]d/i.test(tx))) nota=lerEtiquetas(await comBarras());
