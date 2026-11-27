@@ -3832,6 +3832,44 @@ function carregaTesseract(){
     document.head.appendChild(sc); });
   return _tess;
 }
+// foto → canvas já virado (EXIF) e num tamanho bom para ler
+async function fotosCanvas(fs){
+  return Promise.all(fs.map(async f=>{ let b;
+    try{ b=await createImageBitmap(f,{imageOrientation:"from-image"}); }catch(e){ throw new Error(`Não consegui abrir a foto "${f.name}". Use JPG ou PNG.`); }
+    const sc=Math.min(1,3000/Math.max(b.width,b.height)), c=document.createElement("canvas");
+    c.width=Math.round(b.width*sc); c.height=Math.round(b.height*sc); c.getContext("2d").drawImage(b,0,0,c.width,c.height); return c; }));
+}
+let _zx=null;
+function carregaZXing(){
+  return _zx||(_zx=new Promise((ok,er)=>{ if(window.ZXing) return ok(window.ZXing);
+    const sc=document.createElement("script"); sc.src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js";
+    sc.onload=()=>ok(window.ZXing); sc.onerror=()=>{ _zx=null; er(new Error("zxing")); }; document.head.appendChild(sc); }));
+}
+// lê os códigos de barras das fotos (varre a imagem em pedaços, porque o leitor acha um código por vez)
+// e devolve como linhas de texto na posição de cada código, para juntar com o OCR
+async function barrasLinhas(cvs){
+  let Z; try{ Z=await carregaZXing(); }catch(e){ return []; }
+  const hints=new Map(); hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.CODE_128]); hints.set(Z.DecodeHintType.TRY_HARDER,true);
+  const rd=new Z.MultiFormatOneDReader(hints), out=[];
+  for(let k=0;k<cvs.length;k++){ const cv=cvs[k], W=cv.width, H=cv.height, ach=[];
+    for(const n of [1,2,3,4,5]){ const tw=Math.round(W/n), th=Math.round(H/n);
+      for(let i=0;i<=2*(n-1);i++) for(let j=0;j<=2*(n-1);j++){
+        const x0=Math.round(i*tw/2), y0=Math.round(j*th/2), c=document.createElement("canvas"); c.width=tw; c.height=th;
+        c.getContext("2d").drawImage(cv,x0,y0,tw,th,0,0,tw,th);
+        try{ const r=rd.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c))),hints);
+          const pts=r.getResultPoints().map(p=>[p.getX()+x0,p.getY()+y0]), xs=pts.map(p=>p[0]);
+          const a={v:r.getText(),x0:Math.min(...xs),x1:Math.max(...xs),y:pts.reduce((t,p)=>t+p[1],0)/pts.length}, lg=Math.max(20,a.x1-a.x0);
+          if(!ach.some(b=>b.v===a.v&&Math.abs((b.x0+b.x1)/2-(a.x0+a.x1)/2)<lg&&Math.abs(b.y-a.y)<lg)) ach.push(a);
+        }catch(e){}
+        if(rd.reset) rd.reset(); }
+      await new Promise(r=>setTimeout(r,0)); }
+    // códigos na mesma altura = mesma "linha" (etiquetas lado a lado)
+    ach.sort((a,b)=>a.y-b.y).forEach(a=>{ const lg=Math.max(20,a.x1-a.x0);
+      let l=out.find(l=>l.img===k&&Math.abs(-l.y-a.y)<lg*0.35);
+      if(!l){ l={img:k,y:-a.y,cells:[],txt:""}; out.push(l); }
+      l.cells.push({s:a.v,x:a.x0/2,w:(a.x1-a.x0)/2}); l.cells.sort((p,q)=>p.x-q.x); l.txt=l.cells.map(c=>c.s).join(" "); }); }
+  return out;
+}
 async function ocrLinhas(imagens,prog){ // lê o texto de imagens (PDF escaneado ou foto)
   const T=await carregaTesseract();
   const w=await T.createWorker("por",1,{logger:m=>{ if(m.status==="recognizing text"&&prog) prog(m.progress); }});
@@ -4033,6 +4071,39 @@ function lerEtiquetas(linhas){
       "Confira nome, cor, tamanho e quantidade antes de dar entrada; se faltou alguma etiqueta, tire outra foto mais de perto ou adicione o item manualmente.",
     itens};
 }
+// PDF/XML + fotos das etiquetas: o custo (e a quantidade) vêm do documento, o código de barras e o Cód. vêm da etiqueta
+function combinaEtiquetas(nota,et){
+  const N=x=>semAcento(String(x||"")).toUpperCase().replace(/\s+/g," ").trim();
+  const tok=x=>new Set(N(x).replace(/[^A-Z0-9]+/g," ").split(" ").filter(w=>w.length>=2));
+  const sim=(a,b)=>{ const A=tok(a),B=tok(b); let n=0; A.forEach(w=>{ if(B.has(w)) n++; }); return n/Math.max(1,A.size,B.size); };
+  const base=nota.itens.map(i=>({i,resta:i.q}));
+  const out=[], soltas=[];
+  et.itens.forEach(l=>{ let q=l.q;
+    while(q>0){
+      let best=null, bs=-1;
+      base.forEach(b=>{ if(b.resta<=0) return; const p=b.i; let sc;
+        if(l.ean&&p.ean===l.ean) sc=10;
+        else if(l.cProd&&p.cProd&&N(p.cProd)===N(l.cProd)) sc=9;
+        else { if(l.tam&&p.tam&&N(l.tam)!==N(p.tam)) return; if(l.cor&&p.cor&&N(l.cor)!==N(p.cor)) return;
+          sc=sim(l.nome+" "+l.cor,p.nome+" "+p.cor); if(sc<0.5) return; if(l.tam&&p.tam) sc+=0.3; if(l.cor&&p.cor) sc+=0.2; }
+        if(sc>bs){ bs=sc; best=b; } });
+      if(!best){ soltas.push(Object.assign({},l,{q})); break; }
+      const n=Math.min(q,best.resta), p=best.i; best.resta-=n; q-=n;
+      const ch=l.ean||N(l.cProd), j=out.find(o=>(o.ean||N(o.cProd))===ch);
+      if(j){ j.custo=+((j.custo*j.q+p.custo*n)/(j.q+n)).toFixed(4); j.q+=n; if(!j.manual) j.preco=impPreco(j.custo); continue; }
+      const i=impItem({ean:l.ean,cProd:l.cProd||p.cProd,nome:p.nome,q:n,custo:p.custo,tam:l.tam||p.tam,cor:l.cor||p.cor,modelo:p.modelo});
+      if(l.preco>0){ i.preco=l.preco; i.manual=true; }
+      i.etq=true; out.push(i);
+    } });
+  const sobra=base.filter(b=>b.resta>0).map(b=>Object.assign({},b.i,{q:b.resta,inc:false,semEtq:true}));
+  soltas.forEach(l=>{ l.naoDoc=true; });
+  const pec=et.itens.reduce((t,i)=>t+i.q,0), ok=out.reduce((t,i)=>t+i.q,0);
+  return Object.assign({},nota,{origem:nota.origem+" + fotos de etiquetas",comEtq:true,itens:[...out,...soltas,...sobra],
+    nota:`${pec} etiqueta(s) lida(s); ${ok} peça(s) casaram com o documento: o custo veio do documento e o código de barras/Cód. da etiqueta (as etiquetas continuam valendo). `+
+      (soltas.length?`${soltas.reduce((t,i)=>t+i.q,0)} etiqueta(s) não acharam item no documento (marcadas "não achei no documento", custo estimado). `:"")+
+      (sobra.length?`${sobra.reduce((t,i)=>t+i.q,0)} peça(s) do documento ficaram sem etiqueta nas fotos — vieram desmarcadas; marque se quiser dar entrada nelas mesmo assim (ganham código novo). `:"")+
+      "Confira cada linha antes de dar entrada."});
+}
 function viewImportar(){
   if(!IMP) return impInicio();
   const it=IMP.itens, inc=it.filter(i=>i.inc);
@@ -4070,7 +4141,7 @@ function viewImportar(){
         <td><input type="checkbox" data-inc="${k}" ${i.inc?"checked":""}></td>
         <td style="min-width:200px">${i.edit?`<input class="inp" id="im_n_${k}" data-f="nome" data-k="${k}" placeholder="Descrição do item" value="${esc(i.nome)}" style="padding:6px 8px;font-size:13px">
           <input class="inp" id="im_e_${k}" data-f="ean" data-k="${k}" placeholder="Código de barras (bipe)" value="${esc(i.ean)}" style="padding:5px 8px;font-size:12px;margin-top:4px">`
-          :`<b>${esc(i.nome)}</b><div class="hint tnum">${i.modelo?"ref. "+esc(i.modelo)+" · ":""}${i.cProd?"cód. "+esc(i.cProd):""}${i.ean?" · EAN "+esc(i.ean):" · sem código de barras"}</div>`}</td>
+          :`<b>${esc(i.nome)}</b><div class="hint tnum">${i.modelo?"ref. "+esc(i.modelo)+" · ":""}${i.cProd?"cód. "+esc(i.cProd):""}${i.ean?" · EAN "+esc(i.ean):" · sem código de barras"}${i.etq?" · 🏷 etiqueta":""}${i.semEtq?' · <span style="color:var(--warn);font-weight:700">sem etiqueta nas fotos</span>':""}${i.naoDoc?' · <span style="color:var(--warn);font-weight:700">não achei no documento</span>':""}</div>`}</td>
         <td class="num"><input class="inp cnt" id="im_q_${k}" data-f="q" data-k="${k}" type="number" min="0" value="${i.q}" style="width:64px"></td>
         <td class="num"><input class="inp cnt" id="im_c_${k}" data-f="custo" data-k="${k}" inputmode="decimal" value="${n2(i.custo)}" style="width:84px">${i.estim?'<div class="hint" style="color:var(--warn)">estimado</div>':""}</td>
         <td class="num"><input class="inp cnt" id="im_p_${k}" data-f="preco" data-k="${k}" inputmode="decimal" value="${n2(i.preco)}" style="width:88px;${i.manual?"border-color:var(--warn)":""}">
@@ -4086,6 +4157,7 @@ function viewImportar(){
     </table></div></div></div>
     <div style="display:flex;gap:10px;margin-top:14px;align-items:center;flex-wrap:wrap">
       <button class="btn ghost" id="im_addrow">+ Adicionar item manualmente</button>
+      ${IMP.tipo!=="ETQ"&&!IMP.comEtq&&IMP.itens.length?`<button class="btn ghost" id="im_addetq">📷 Juntar fotos das etiquetas</button><input type="file" id="im_etqfile" accept="image/*" multiple hidden>`:""}
       <div class="err" id="im_err" style="flex:1"></div>
       <button class="btn" id="im_ok" ${inc.length?"":"disabled"}>${dup?"Importar mesmo assim":`Dar entrada em ${inc.length} item(ns)`}</button>
     </div>
@@ -4111,6 +4183,15 @@ function viewImportar(){
     else i[f]=x.value;
     re();}));
   $("#im_addrow").addEventListener("click",()=>{IMP.itens.push(impItem({nome:"",q:1,custo:0,edit:true}));viewImportar();});
+  if($("#im_addetq")){
+    $("#im_addetq").addEventListener("click",()=>$("#im_etqfile").click());
+    $("#im_etqfile").addEventListener("change",async e=>{ const fotos=[...e.target.files]; if(!fotos.length) return; const er=$("#im_err");
+      er.style.color="var(--muted)";
+      try{ const cvs=await fotosCanvas(fotos), ls=await ocrLinhas(cvs,(p,k,n)=>er.textContent=n?`Lendo a foto ${k} de ${n}… (a primeira vez demora um pouco)`:`Lendo a foto… ${Math.round(p*100)}%`);
+        er.textContent="Lendo os códigos de barras…";
+        const et=lerEtiquetas(ls.concat(await barrasLinhas(cvs))); if(!et) throw new Error("Não encontrei etiquetas nas fotos (código de barras ou Cód.). Tire a foto mais de perto, com boa luz.");
+        IMP=combinaEtiquetas(IMP,et); viewImportar(); }
+      catch(x){ er.style.color=""; er.textContent=x.message||"Não consegui ler as fotos."; } }); }
   $("#im_ok").addEventListener("click",()=>{
     const err=m=>$("#im_err").textContent=m;
     const sel=IMP.itens.filter(i=>i.inc);
@@ -4156,7 +4237,8 @@ function impInicio(){
           <b>Clique para escolher o XML, PDF ou fotos</b><span class="hint">ou arraste o arquivo aqui</span>
           <input type="file" id="im_file" accept=".xml,.pdf,text/xml,application/pdf,image/*" multiple hidden></label>
         <div class="err" id="im_ferr" style="min-height:0"></div>
-        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML. De um PDF (nota, pedido, romaneio, orçamento) ou de uma foto, o sistema lê as linhas que têm preço. O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.<br><b>Fotos de etiquetas COLAB:</b> pode escolher várias fotos de uma vez. Cada etiqueta vira uma peça, com o mesmo código de barras e preço da etiqueta.</div>
+        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML. De um PDF (nota, pedido, romaneio, orçamento) ou de uma foto, o sistema lê as linhas que têm preço. O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.<br><b>Fotos de etiquetas COLAB:</b> pode escolher várias fotos de uma vez. Cada etiqueta vira uma peça, com o mesmo código de barras e preço da etiqueta.
+          <br><b>Etiqueta sem preço?</b> Escolha o PDF (ou XML) da nota <b>junto</b> com as fotos das etiquetas — ou abra o PDF e use "📷 Juntar fotos das etiquetas". O custo vem da nota e o código de barras vem da etiqueta.</div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Cupom fiscal sem XML</h3></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
         <div class="hint">Para cupom em papel (ou foto/vídeo do cupom), comece uma conferência em branco e lance os itens. Os produtos com código já cadastrado são reconhecidos automaticamente.</div>
@@ -4172,28 +4254,30 @@ function impInicio(){
         :`<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:22px">Nenhuma nota importada ainda.</td></tr>`}</tbody>
     </table></div></div></div>
   </div>`;
-  const abrir=fs=>{ fs=[...(fs||[])]; const f=fs[0]; if(!f)return; const r=new FileReader(), ferr=$("#im_ferr");
+  const abrir=async fs=>{ fs=[...(fs||[])]; if(!fs.length) return; const ferr=$("#im_ferr");
     const ehImg=x=>/^image\//.test(x.type)||/\.(jpe?g|png|webp|bmp|heic)$/i.test(x.name);
-    const pdf=/\.pdf$/i.test(f.name)||f.type==="application/pdf", img=ehImg(f), fotos=img?fs.filter(ehImg):[];
+    const ehPdf=x=>/\.pdf$/i.test(x.name)||x.type==="application/pdf";
+    const doc=fs.find(x=>!ehImg(x)), fotos=fs.filter(ehImg);
     const msg=t=>{ ferr.style.color="var(--muted)"; ferr.textContent=t; };
     const prog=(p,k,n)=>msg(n?`Lendo a imagem ${k} de ${n}… (a primeira vez demora um pouco)`:`Lendo a imagem… ${Math.round(p*100)}%`);
     const segue=nota=>guardAdmin(()=>{IMP=nota; viewImportar();},"A nota mostra custos de compra. Digite a senha do administrador para conferir e importar.");
-    r.onload=async()=>{ let nota;
-      try{
-        if(pdf){ msg("Lendo o PDF…"); let ls=await pdfLinhas(r.result.slice(0)), tentou=false;
-          try{ nota=lerPDF(ls); }catch(e){ nota=null; }
-          if(!nota||ls.length<3){ tentou=true; msg("O PDF parece ser uma imagem — lendo o texto da imagem…");
-            const ls2=await ocrLinhas(await pdfRender(r.result),prog); nota=lerPDF(ls2,"PDF escaneado (lido da imagem)"); }
-        }
-        else if(img){ msg(fotos.length>1?`Lendo ${fotos.length} fotos…`:"Lendo a foto…"); const ls=await ocrLinhas(fotos,prog), tx=ls.map(l=>l.txt).join("\n");
-          if(/\bCOLAB\b/i.test(tx)||(/\bTam\b/i.test(tx)&&/\bC[óo]d/i.test(tx))) nota=lerEtiquetas(ls);
-          if(!nota) nota=lerPDF(ls,"Foto do documento (lida da imagem)"); }
-        else nota=lerXML(String(r.result));
-        ferr.textContent=""; ferr.style.color="";
-      }
-      catch(e){ ferr.style.color=""; ferr.textContent=e.message||"Não consegui ler este arquivo."; return; }
-      segue(nota); };
-    if(pdf) r.readAsArrayBuffer(f); else if(img) r.onload(); else r.readAsText(f); };
+    let nota=null;
+    try{
+      if(doc&&ehPdf(doc)){ msg("Lendo o PDF…"); const buf=await doc.arrayBuffer(); const ls=await pdfLinhas(buf.slice(0));
+        try{ nota=lerPDF(ls); }catch(e){ nota=null; }
+        if(!nota||ls.length<3){ msg("O PDF parece ser uma imagem — lendo o texto da imagem…");
+          nota=lerPDF(await ocrLinhas(await pdfRender(buf.slice(0)),prog),"PDF escaneado (lido da imagem)"); } }
+      else if(doc) nota=lerXML(await doc.text());
+      if(fotos.length){ msg(fotos.length>1?`Lendo ${fotos.length} fotos…`:"Lendo a foto…"); const cvs=await fotosCanvas(fotos), ls=await ocrLinhas(cvs,prog), tx=ls.map(l=>l.txt).join("\n");
+        const comBarras=async()=>{ msg("Lendo os códigos de barras…"); return ls.concat(await barrasLinhas(cvs)); };
+        if(nota){ const et=lerEtiquetas(await comBarras()); if(!et) throw new Error("Li o documento, mas não encontrei etiquetas nas fotos (código de barras ou Cód.). Tire a foto mais de perto, com boa luz.");
+          nota=combinaEtiquetas(nota,et); }
+        else { if(/\bCOLAB\b/i.test(tx)||(/\bTam\b/i.test(tx)&&/\bC[óo]d/i.test(tx))) nota=lerEtiquetas(await comBarras());
+          if(!nota) nota=lerPDF(ls,"Foto do documento (lida da imagem)"); } }
+      ferr.textContent=""; ferr.style.color="";
+    }
+    catch(e){ ferr.style.color=""; ferr.textContent=e.message||"Não consegui ler este arquivo."; return; }
+    segue(nota); };
   $("#im_file").addEventListener("change",e=>abrir(e.target.files));
   $("#view").querySelectorAll("[data-pend]").forEach(b=>b.addEventListener("click",()=>{
     const c=pend[+b.dataset.pend];
