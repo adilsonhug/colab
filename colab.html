@@ -3737,7 +3737,7 @@ function impItem(o){ // monta uma linha de conferência e tenta achar o produto 
   const ean=/^\d{8,14}$/.test(o.ean||"")?o.ean:"";
   const alvo=ESTOQUE.findIndex(p=>(ean&&p.ean===ean)||(o.cProd&&p.sku.toLowerCase()===String(o.cProd).toLowerCase()));
   return {inc:true,ean,cProd:o.cProd||"",nome:o.nome,q:o.q,custo:+o.custo.toFixed(4),preco:impPreco(o.custo),manual:false,
-    alvo:alvo>=0?String(alvo):"novo",cat:(inferirCats({desc:o.nome})[0]||"Outros"),cor:"",tam:"",edit:!!o.edit};
+    alvo:alvo>=0?String(alvo):"novo",cat:(inferirCats({desc:o.nome})[0]||"Outros"),cor:o.cor||"",tam:o.tam||"",edit:!!o.edit};
 }
 function lerXML(txt){
   const d=new DOMParser().parseFromString(txt,"text/xml");
@@ -3775,7 +3775,7 @@ async function pdfLinhas(buf){ // texto do PDF agrupado em linhas (com a posiç�
   const lib=await carregaPdfJs(), doc=await lib.getDocument({data:buf}).promise, out=[];
   for(let n=1;n<=doc.numPages;n++){
     const tc=await (await doc.getPage(n)).getTextContent();
-    const its=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5]}));
+    const its=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],w:i.width||0}));
     const ls=[];
     its.forEach(i=>{ const l=ls.find(l=>Math.abs(l.y-i.y)<2.5); if(l) l.cells.push(i); else ls.push({y:i.y,cells:[i]}); });
     ls.sort((a,b)=>b.y-a.y).forEach(l=>{ l.cells.sort((a,b)=>a.x-b.x); l.txt=l.cells.map(c=>c.s.trim()).join(" ").replace(/\s+/g," ").trim(); });
@@ -3808,7 +3808,7 @@ async function ocrLinhas(imagens,prog){ // lê o texto de imagens (PDF escaneado
     for(let k=0;k<imagens.length;k++){
       if(prog) prog(0,k+1,imagens.length);
       const {data}=await w.recognize(imagens[k]);
-      (data.lines||[]).forEach(l=>{ const cells=(l.words||[]).filter(x=>x.text&&x.text.trim()).map(x=>({s:x.text.trim(),x:x.bbox.x0/2}));
+      (data.lines||[]).forEach(l=>{ const cells=(l.words||[]).filter(x=>x.text&&x.text.trim()).map(x=>({s:x.text.trim(),x:x.bbox.x0/2,w:(x.bbox.x1-x.bbox.x0)/2}));
         if(cells.length) out.push({y:-l.bbox.y0,cells,txt:cells.map(c=>c.s).join(" ")}); });
     }
   } finally { await w.terminate(); }
@@ -3829,7 +3829,40 @@ function lerPDF(linhas,origem){
   const UN=/^(UN|UND|UNID|UNI|PC|PÇ|PCS|PCA|PÇS|PR|PAR|CX|KG|JG|KIT|DZ|CJ|CONJ|MT|R\$|X|QTD|QTDE)$/i;
   const LETRA=/[A-Za-zÀ-ú]{2}/;
   const PULA=/(^|\s)(SUB)?TOTAL\b|BASE DE C|VALOR DO|VALOR TOTAL|^DESCONTO|^FRETE|TROCO|PAGAMENTO|PARCELA|VENCIMENTO|DUPLICATA|^SALDO/i;
-  const toks=l=>l.cells.flatMap(c=>c.s.replace(/R\$\s*/gi,"R$ ").trim().split(/\s+/).filter(Boolean).map(s=>({s,x:c.x,n:pdfNum(s)})));
+  const toks=l=>l.cells.flatMap(c=>{ const str=c.s.replace(/R\$\s*/gi,"R$ "), L=str.length||1, out=[]; let m; const re=/\S+/g;
+    while((m=re.exec(str))) out.push({s:m[0],x:c.x+(c.w||0)*m.index/L,w:(c.w||0)*m[0].length/L,n:pdfNum(m[0])});
+    return out; });
+  // tabela com cabeçalho (Produto, Cor, Estampa, Tam, Qtde, Preço, Desc, Total...)
+  const HDR=[["nome",/^(PRODUTOS?|DESCRI[ÇC][ÃA]O|DESCRI|ITEM|ARTIGO|MODELO|MERCADORIA)/i],["cod",/^(REF|REFER|C[ÓO]D|SKU)/i],["cor",/^CORE?S?$/i],["est",/^ESTAMPA/i],
+    ["tam",/^(TAM|TAMANHO|GRADE)/i],["q",/^(QTD|QTDE|QUANT|QT\b)/i],["u",/^(PRE[ÇC]O|UNIT|VL\.?\s*UN|V\.?\s*UNIT|VALOR\s*UN)/i],["d",/^DESC(\.|ONTO)?$/i],["t",/^(TOTAL|SUBTOTAL|VL\.?\s*TOTAL|V\.?\s*TOTAL|VALOR\s*TOTAL)/i]];
+  const cabec=l=>{ const cols=[];
+    toks(l).forEach((t,i,a)=>{ const dois=a[i+1]?t.s+" "+a[i+1].s:t.s;
+      const h=HDR.find(([k,re])=>!cols.some(c=>c.k===k)&&(re.test(t.s)||(k==="u"||k==="t")&&re.test(dois)));
+      if(h&&!cols.some(c=>Math.abs(c.x-t.x)<2)) cols.push({k:h[0],x:t.x,w:t.w}); });
+    return cols.length>=3&&cols.some(c=>c.k==="q"||c.k==="t")&&cols.some(c=>c.k==="nome")?cols.sort((a,b)=>a.x-b.x):null; };
+  const daCol=(cols,t)=>{ const c=t.x+t.w/2; let k=-1; cols.forEach((h,i)=>{ if(c>=h.x-8) k=i; });
+    if(k>=0&&t.n&&t.n.v!=null){ // número alinhado à direita: fica com a coluna de centro mais perto
+      let best=k, dist=1e9; cols.forEach((h,i)=>{ const dd=Math.abs((h.x+h.w/2)-c); if(dd<dist&&Math.abs(i-k)<=1){dist=dd;best=i;} }); k=best; }
+    return k>=0?cols[k].k:null; };
+  const achaTab=(l,cols)=>{
+    if(PULA.test(l.txt)) return null;
+    const tk=toks(l).filter(t=>!/^R\$$/i.test(t.s)), g={};
+    tk.forEach(t=>{ const k=daCol(cols,t); if(k) (g[k]=g[k]||[]).push(t); });
+    const txt=k=>(g[k]||[]).map(t=>t.s).join(" ").trim(), num=k=>{ const t=(g[k]||[]).find(t=>t.n&&t.n.v!=null); return t?t.n.v:null; };
+    const q=num("q"); let u=num("u"), t=num("t"), d=num("d")||0;
+    const dp=(g.d||[]).find(t=>/^\d+([.,]\d+)?%$/.test(t.s)); if(dp&&u&&q) d=u*q*parseFloat(dp.s.replace(",","."))/100;
+    if(!(q>=1)||q>9999||Math.abs(q-Math.round(q))>0.001||!(u>0||t>0)) return null;
+    if(u>0&&t>0&&Math.abs(q*u-d-t)>Math.max(0.05,t*0.01)&&Math.abs(q*u-t)>Math.max(0.05,t*0.01)) return null; // colunas não batem: usa a leitura normal
+    let nome=txt("nome"); if(!LETRA.test(nome)) return null;
+    const est=txt("est"); if(est&&!/^[-–—]$/.test(est)) nome+=" "+est;
+    const custo=t>0?t/q:u-(d/q);
+    let cod=txt("cod");
+    if(!cod){ const m=nome.match(/^([A-Z0-9][A-Z0-9.\-\/_]{2,19})\s+(.+)$/i); if(m&&/\d/.test(m[1])){ cod=m[1]; nome=m[2]; } }
+    const ean=/^\d{8,14}$/.test(cod)?cod:"";
+    const ix=cols.findIndex(c=>c.k==="nome");
+    return {o:{ean,cProd:ean?"":cod,nome:nome.trim(),q:Math.round(q),custo:+custo.toFixed(4),cor:txt("cor").replace(/^[-–—]$/,""),tam:txt("tam").replace(/^[-–—]$/,"")},
+      x0:(g.nome||[{x:0}])[0].x, xf:cols[ix+1]?cols[ix+1].x-2:1e9};
+  };
   // monta o item a partir dos tokens que sobraram (descrição e código)
   const monta=(tk,usados,q,u)=>{
     const rest=tk.filter((t,i)=>!usados.includes(i));
@@ -3866,9 +3899,10 @@ function lerPDF(linhas,origem){
     let pu=u.v; if(dec.length>=2&&q>1&&Math.abs(dec[1].v-q*u.v)>0.05&&Math.abs(dec[0].v-q*dec[1].v)<=0.05) pu=dec[1].v;
     const r=monta(tk,dec.map(d=>d.i).concat(qn?[qn.i]:[]),q,pu); if(r) r.xf=tk[u.i].x; return r;
   };
-  const varre=solto=>{ const itens=[]; let ult=null, cont=0;
+  const varre=solto=>{ const itens=[]; let ult=null, cont=0, cols=null;
     linhas.forEach(l=>{
-      const r=acha(l,solto);
+      const h=cabec(l); if(h){ cols=h; ult=null; return; }
+      const r=(cols&&achaTab(l,cols))||acha(l,solto);
       if(r){ ult=r; itens.push(r); cont=0; return; }
       if(ult&&cont<2&&l.txt.length<80&&!/\d+[,.]\d{2}\b/.test(l.txt)&&LETRA.test(l.txt)&&l.cells[0].x>=ult.x0-4&&l.cells[l.cells.length-1].x<ult.xf
          &&!l.txt.includes(":")&&!PULA.test(l.txt)
