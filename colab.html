@@ -4017,6 +4017,15 @@ function lerEtiquetas(linhas){
     i.preco=+(+preco||0).toFixed(2); i.manual=true;
     if(!(p&&p.custo)) i.estim=true;
     return i; });
+  // mesma etiqueta (código + cor + tamanho, ou mesmo código de barras) vira uma linha só, somando a quantidade
+  const chave=i=>semAcento([i.cProd||i.ean,i.cor,i.tam].join("|")).toUpperCase().replace(/\s+/g," ").trim();
+  const unidos=[];
+  itens.forEach(i=>{ const j=unidos.find(u=>(u.ean&&u.ean===i.ean)||chave(u)===chave(i));
+    if(!j) return unidos.push(i);
+    j.q+=i.q;
+    if(!j.ean&&i.ean){ j.ean=i.ean; if(j.alvo==="novo"&&i.alvo!=="novo"){ j.alvo=i.alvo; j.custo=i.custo; j.estim=i.estim; } }
+    if(!j.preco&&i.preco) j.preco=i.preco; });
+  itens.length=0; itens.push(...unidos);
   const est=itens.filter(i=>i.estim).length;
   return {origem:"Fotos de etiquetas",tipo:"ETQ",forn:forns.size===1&&[...forns][0]?[...forns][0]:"—",numero:"",chave:"",data:hojeISO(),
     nota:`${etq.length} etiqueta(s) lida(s), ${itens.length} produto(s). O código de barras e o Cód. das etiquetas são mantidos, então as etiquetas continuam valendo. `+
