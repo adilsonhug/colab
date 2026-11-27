@@ -3841,7 +3841,7 @@ async function ocrLinhas(imagens,prog){ // lê o texto de imagens (PDF escaneado
       if(prog) prog(0,k+1,imagens.length);
       const {data}=await w.recognize(imagens[k]);
       (data.lines||[]).forEach(l=>{ const cells=(l.words||[]).filter(x=>x.text&&x.text.trim()).map(x=>({s:x.text.trim(),x:x.bbox.x0/2,w:(x.bbox.x1-x.bbox.x0)/2}));
-        if(cells.length) out.push({y:-l.bbox.y0,cells,txt:cells.map(c=>c.s).join(" ")}); });
+        if(cells.length) out.push({img:k,y:-l.bbox.y0,cells,txt:cells.map(c=>c.s).join(" ")}); });
     }
   } finally { await w.terminate(); }
   return out;
@@ -3959,6 +3959,71 @@ function lerPDF(linhas,origem){
       "Itens lidos do arquivo: confira descrição, quantidade e custo de cada linha antes de dar entrada. Desmarque o que não for produto.",
     itens:itens.map(i=>impItem(i.o))};
 }
+// fotos de etiquetas COLAB: cada etiqueta vira uma peça (mesmo código = soma a quantidade)
+function lerEtiquetas(linhas){
+  const JUNK=/clothing|vista a sua|melhor vers|^[“"”']/i;
+  const imgs={}; linhas.forEach(l=>(imgs[l.img||0]=imgs[l.img||0]||[]).push(l));
+  const etq=[]; let cur=null;
+  const novo=()=>{ if(cur&&(cur.ean||cur.cod)) etq.push(cur); cur={nome:[],tam:"",cod:"",ean:"",preco:0}; };
+  const proc=t=>{
+    t=String(t).replace(/[|]/g," ").replace(/\s+/g," ").trim(); if(!t) return;
+    if(/\bCOLAB\b/i.test(t)){ novo(); t=t.replace(/\bCOLAB\b\.?/ig," "); }
+    let m;
+    const dig=t.replace(/(\d)[\s.]+(?=\d)/g,"$1");
+    if((m=dig.match(/(?<!\d)(\d{13})(?!\d)/))&&eanValido(m[1])){
+      if(cur.ean&&cur.ean!==m[1]) novo(); cur.ean=m[1];
+      if(/^[\d\s.]+$/.test(t)) return; t=t.replace(/\d[\d\s.]{11,}\d/," "); }
+    if((m=t.match(/R\s?[$S5]\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i))||(m=t.match(/(?:^|\s)(\d{1,3}(?:\.\d{3})*,\d{2})(?=\s|$)/))){
+      const v=pdfNum(m[1]); if(v&&v.v>0){ if(cur.preco&&(cur.ean||cur.cod)) novo(); cur.preco=v.v; } t=t.replace(m[0]," "); }
+    if((m=t.match(/\bTam(?:anho)?\b\.?\s*:?\s*([A-Za-z0-9]{1,4})\b/i))){ if(cur.tam&&(cur.ean||cur.cod)) novo(); cur.tam=m[1].toUpperCase(); t=t.replace(m[0]," "); }
+    if((m=t.match(/\b(?:C[óoò0]d(?:igo)?|REF)\b\.?\s*:?\s*([A-Za-z0-9](?:[A-Za-z0-9\-\/.]*[A-Za-z0-9])?)/i))){ if(cur.cod&&cur.cod!==m[1]) novo(); cur.cod=m[1].toUpperCase(); t=t.replace(m[0]," "); }
+    t=t.replace(/[·•]/g," ").replace(/\s+/g," ").trim();
+    if(!t||JUNK.test(t)||!/[A-Za-zÀ-ú]{2,}/.test(t)) return;
+    if(cur.cod||cur.ean) novo();
+    cur.nome.push(t);
+  };
+  Object.values(imgs).forEach(ls=>{
+    // etiquetas lado a lado: o OCR junta tudo na mesma linha. Quantas colunas = quantos códigos de barras aparecem numa
+    // mesma linha; a divisa entre duas etiquetas é a faixa vertical sem nenhuma letra entre elas
+    const anc=c=>/^\d{13}$/.test(c.s)||/^C[óoò0]d/i.test(c.s);
+    let base=[]; ls.forEach(l=>{ const a=l.cells.filter(anc); if(a.length>base.length) base=a; });
+    const ca=base.map(c=>c.x+(c.w||0)/2).sort((a,b)=>a-b), lim=[];
+    if(ca.length>1){
+      const iv=ls.flatMap(l=>l.cells.map(c=>[c.x,c.x+(c.w||0)])).sort((a,b)=>a[0]-b[0]);
+      for(let i=0;i+1<ca.length;i++){ const A=ca[i], B=ca[i+1]; let fim=A, mel=null;
+        iv.forEach(([x0,x1])=>{ if(x1<=A||x0>=B) return; if(x0>fim&&(!mel||x0-fim>mel[1]-mel[0])) mel=[fim,x0]; fim=Math.max(fim,x1); });
+        if(B>fim&&(!mel||B-fim>mel[1]-mel[0])) mel=[fim,B];
+        lim.push(mel?(mel[0]+mel[1])/2:(A+B)/2); } }
+    const cols=Array.from({length:lim.length+1},()=>[]);
+    ls.forEach(l=>{ const por=cols.map(()=>[]);
+      l.cells.forEach(c=>{ const m=c.x+(c.w||0)/2; let k=0; while(k<lim.length&&m>lim[k]) k++; por[k].push(c.s); });
+      por.forEach((p,k)=>{ if(p.length) cols[k].push({y:l.y,txt:p.join(" ")}); }); });
+    cols.forEach(c=>{ novo(); c.sort((a,b)=>b.y-a.y).forEach(l=>proc(l.txt)); });
+  });
+  novo();
+  if(!etq.length) return null;
+  const grupos=new Map();
+  etq.forEach(e=>{ const k=e.ean||("c:"+e.cod); const g=grupos.get(k);
+    if(g){ g.q++; if(!g.preco)g.preco=e.preco; if(!g.nome.length)g.nome=e.nome; if(!g.tam)g.tam=e.tam; if(!g.cod)g.cod=e.cod; }
+    else grupos.set(k,Object.assign({},e,{q:1})); });
+  const forns=new Set();
+  const itens=[...grupos.values()].map(e=>{
+    const p=(e.ean&&acharProduto(e.ean))||(e.cod&&acharProduto(e.cod))||null;
+    forns.add(p&&p.forn||"");
+    const nome=e.nome.join(" ").replace(/^[-–\s]+/,"").replace(/\s+/g," ").trim()||(p?p.nome:"");
+    const preco=e.preco||(p?p.preco:0);
+    const custo=p&&p.custo?p.custo:+(preco/IMP_MK).toFixed(2);
+    const i=impItem({ean:e.ean,cProd:e.cod,nome,q:e.q,custo,tam:e.tam});
+    i.preco=+(+preco||0).toFixed(2); i.manual=true;
+    if(!(p&&p.custo)) i.estim=true;
+    return i; });
+  const est=itens.filter(i=>i.estim).length;
+  return {origem:"Fotos de etiquetas",tipo:"ETQ",forn:forns.size===1&&[...forns][0]?[...forns][0]:"—",numero:"",chave:"",data:hojeISO(),
+    nota:`${etq.length} etiqueta(s) lida(s), ${itens.length} produto(s). O código de barras e o Cód. das etiquetas são mantidos, então as etiquetas continuam valendo. `+
+      (est?`A etiqueta não tem o custo: em ${est} item(ns) ele foi estimado pelo preço ÷ markup (marcado "estimado") — corrija se souber o custo. `:"")+
+      "Confira nome, cor, tamanho e quantidade antes de dar entrada; se faltou alguma etiqueta, tire outra foto mais de perto ou adicione o item manualmente.",
+    itens};
+}
 function viewImportar(){
   if(!IMP) return impInicio();
   const it=IMP.itens, inc=it.filter(i=>i.inc);
@@ -3998,7 +4063,7 @@ function viewImportar(){
           <input class="inp" id="im_e_${k}" data-f="ean" data-k="${k}" placeholder="Código de barras (bipe)" value="${esc(i.ean)}" style="padding:5px 8px;font-size:12px;margin-top:4px">`
           :`<b>${esc(i.nome)}</b><div class="hint tnum">${i.modelo?"ref. "+esc(i.modelo)+" · ":""}${i.cProd?"cód. "+esc(i.cProd):""}${i.ean?" · EAN "+esc(i.ean):" · sem código de barras"}</div>`}</td>
         <td class="num"><input class="inp cnt" id="im_q_${k}" data-f="q" data-k="${k}" type="number" min="0" value="${i.q}" style="width:64px"></td>
-        <td class="num"><input class="inp cnt" id="im_c_${k}" data-f="custo" data-k="${k}" inputmode="decimal" value="${n2(i.custo)}" style="width:84px"></td>
+        <td class="num"><input class="inp cnt" id="im_c_${k}" data-f="custo" data-k="${k}" inputmode="decimal" value="${n2(i.custo)}" style="width:84px">${i.estim?'<div class="hint" style="color:var(--warn)">estimado</div>':""}</td>
         <td class="num"><input class="inp cnt" id="im_p_${k}" data-f="preco" data-k="${k}" inputmode="decimal" value="${n2(i.preco)}" style="width:88px;${i.manual?"border-color:var(--warn)":""}">
           <div class="hint">markup ${i.custo?fmtMk(i.preco/i.custo):"—"}</div></td>
         <td><select class="inp" data-alvo="${k}" style="max-width:240px;padding:6px 8px;font-size:12.5px">${prodOpts(k)}</select>
@@ -4030,7 +4095,7 @@ function viewImportar(){
   $("#view").querySelectorAll('[data-f]:not([data-f="cor"]):not([data-f="tam"]):not([data-f="nome"])').forEach(x=>x.addEventListener("change",()=>{
     const i=it[+x.dataset.k], f=x.dataset.f;
     if(f==="q") i.q=Math.max(0,parseInt(x.value)||0);
-    else if(f==="custo"){ i.custo=parseNum(x.value)||0; if(!i.manual)i.preco=impPreco(i.custo); }
+    else if(f==="custo"){ i.custo=parseNum(x.value)||0; i.estim=false; if(!i.manual)i.preco=impPreco(i.custo); }
     else if(f==="preco"){ i.preco=+(parseNum(x.value)||0).toFixed(2); i.manual=true; }
     else if(f==="ean"){ i.ean=x.value.trim(); const a=acharProduto(i.ean);
       if(a){ i.alvo=String(ESTOQUE.indexOf(a)); if(!i.nome)i.nome=a.nome; if(!i.custo){i.custo=a.custo; if(!i.manual)i.preco=impPreco(i.custo);} } else if(i.alvo!=="novo"&&!a) i.alvo="novo"; }
@@ -4076,13 +4141,13 @@ function impInicio(){
         <div class="hint">${esc(c.forn)} · ${fmtDate(c.data)} · ${c.itens.length} itens · ${c.pecas} peças · bruto ${brl(c.bruto)} − ${Math.round(c.desconto*100)}% = <b>${brl(c.final)}</b></div></div>
       <button class="btn" data-pend="${k}">Abrir conferência</button></div></div>`).join("")}
     <div class="grid2" style="margin-top:0;grid-template-columns:1fr 1fr">
-      <div class="card"><div class="card-h"><h3>XML ou PDF da nota</h3><span class="hint">XML · qualquer PDF · foto</span></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
+      <div class="card"><div class="card-h"><h3>XML, PDF ou fotos</h3><span class="hint">nota · PDF · fotos das etiquetas</span></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
         <label id="im_drop" class="infobox" style="align-items:center;text-align:center;padding:30px 16px;cursor:pointer;border-style:dashed;border-width:2px">
           <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14l3 3 3-3"/></svg>
-          <b>Clique para escolher o XML, PDF ou foto</b><span class="hint">ou arraste o arquivo aqui</span>
-          <input type="file" id="im_file" accept=".xml,.pdf,text/xml,application/pdf,image/*" hidden></label>
+          <b>Clique para escolher o XML, PDF ou fotos</b><span class="hint">ou arraste o arquivo aqui</span>
+          <input type="file" id="im_file" accept=".xml,.pdf,text/xml,application/pdf,image/*" multiple hidden></label>
         <div class="err" id="im_ferr" style="min-height:0"></div>
-        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML. De um PDF (nota, pedido, romaneio, orçamento) ou de uma foto, o sistema lê as linhas que têm preço. O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.</div>
+        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML. De um PDF (nota, pedido, romaneio, orçamento) ou de uma foto, o sistema lê as linhas que têm preço. O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.<br><b>Fotos de etiquetas COLAB:</b> pode escolher várias fotos de uma vez. Cada etiqueta vira uma peça, com o mesmo código de barras e preço da etiqueta.</div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Cupom fiscal sem XML</h3></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
         <div class="hint">Para cupom em papel (ou foto/vídeo do cupom), comece uma conferência em branco e lance os itens. Os produtos com código já cadastrado são reconhecidos automaticamente.</div>
@@ -4098,10 +4163,11 @@ function impInicio(){
         :`<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:22px">Nenhuma nota importada ainda.</td></tr>`}</tbody>
     </table></div></div></div>
   </div>`;
-  const abrir=f=>{ if(!f)return; const r=new FileReader(), ferr=$("#im_ferr");
-    const pdf=/\.pdf$/i.test(f.name)||f.type==="application/pdf", img=/^image\//.test(f.type)||/\.(jpe?g|png|webp|bmp)$/i.test(f.name);
+  const abrir=fs=>{ fs=[...(fs||[])]; const f=fs[0]; if(!f)return; const r=new FileReader(), ferr=$("#im_ferr");
+    const ehImg=x=>/^image\//.test(x.type)||/\.(jpe?g|png|webp|bmp|heic)$/i.test(x.name);
+    const pdf=/\.pdf$/i.test(f.name)||f.type==="application/pdf", img=ehImg(f), fotos=img?fs.filter(ehImg):[];
     const msg=t=>{ ferr.style.color="var(--muted)"; ferr.textContent=t; };
-    const prog=(p,k,n)=>msg(n?`Lendo a imagem da página ${k} de ${n}… (a primeira vez demora um pouco)`:`Lendo a imagem… ${Math.round(p*100)}%`);
+    const prog=(p,k,n)=>msg(n?`Lendo a imagem ${k} de ${n}… (a primeira vez demora um pouco)`:`Lendo a imagem… ${Math.round(p*100)}%`);
     const segue=nota=>guardAdmin(()=>{IMP=nota; viewImportar();},"A nota mostra custos de compra. Digite a senha do administrador para conferir e importar.");
     r.onload=async()=>{ let nota;
       try{
@@ -4110,14 +4176,16 @@ function impInicio(){
           if(!nota||ls.length<3){ tentou=true; msg("O PDF parece ser uma imagem — lendo o texto da imagem…");
             const ls2=await ocrLinhas(await pdfRender(r.result),prog); nota=lerPDF(ls2,"PDF escaneado (lido da imagem)"); }
         }
-        else if(img){ msg("Lendo a foto…"); nota=lerPDF(await ocrLinhas([f],prog),"Foto do documento (lida da imagem)"); }
+        else if(img){ msg(fotos.length>1?`Lendo ${fotos.length} fotos…`:"Lendo a foto…"); const ls=await ocrLinhas(fotos,prog), tx=ls.map(l=>l.txt).join("\n");
+          if(/\bCOLAB\b/i.test(tx)||(/\bTam\b/i.test(tx)&&/\bC[óo]d/i.test(tx))) nota=lerEtiquetas(ls);
+          if(!nota) nota=lerPDF(ls,"Foto do documento (lida da imagem)"); }
         else nota=lerXML(String(r.result));
         ferr.textContent=""; ferr.style.color="";
       }
       catch(e){ ferr.style.color=""; ferr.textContent=e.message||"Não consegui ler este arquivo."; return; }
       segue(nota); };
     if(pdf) r.readAsArrayBuffer(f); else if(img) r.onload(); else r.readAsText(f); };
-  $("#im_file").addEventListener("change",e=>abrir(e.target.files[0]));
+  $("#im_file").addEventListener("change",e=>abrir(e.target.files));
   $("#view").querySelectorAll("[data-pend]").forEach(b=>b.addEventListener("click",()=>{
     const c=pend[+b.dataset.pend];
     guardAdmin(()=>{
@@ -4128,7 +4196,7 @@ function impInicio(){
   const dz=$("#im_drop");
   dz.addEventListener("dragover",e=>{e.preventDefault();dz.style.borderColor="var(--accent)";});
   dz.addEventListener("dragleave",()=>dz.style.borderColor="");
-  dz.addEventListener("drop",e=>{e.preventDefault();dz.style.borderColor="";abrir(e.dataTransfer.files[0]);});
+  dz.addEventListener("drop",e=>{e.preventDefault();dz.style.borderColor="";abrir(e.dataTransfer.files);});
   $("#im_manual").addEventListener("click",()=>guardAdmin(()=>{
     IMP={origem:"Cupom fiscal (lançado à mão)",forn:$("#im_mforn").value.trim()||"—",numero:"",chave:"",data:$("#im_mdata").value||hojeISO(),itens:[impItem({nome:"",q:1,custo:0,edit:true})]};
     viewImportar();},"O lançamento do cupom define custos e preços. Digite a senha do administrador."));
