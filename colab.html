@@ -3783,53 +3783,114 @@ async function pdfLinhas(buf){ // texto do PDF agrupado em linhas (com a posiç�
   }
   return out;
 }
-const pdfNum=t=>{ t=String(t).replace(/^R\$/,"");
-  if(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)||/^\d+,\d+$/.test(t)) return parseFloat(t.replace(/\./g,"").replace(",","."));
-  if(/^\d+$/.test(t)) return parseInt(t,10);
-  return null; };
-function lerPDF(linhas){
-  if(!linhas.length) throw new Error("Este PDF não tem texto (é uma imagem escaneada). Use o \"Cupom fiscal sem XML\" e lance os itens à mão.");
-  const tudo=linhas.map(l=>l.txt).join("\n"), danfe=/DANFE|DOCUMENTO AUXILIAR DA NOTA/i.test(tudo);
-  const UN=/^(UN|UND|UNID|UNI|PC|PÇ|PCS|PCA|PÇS|PR|PAR|CX|KG|JG|KIT|DZ|CJ|CONJ|MT|M)$/i;
-  const itens=[]; let ult=null, cont=0;
-  linhas.forEach(l=>{
-    const tk=l.cells.flatMap(c=>c.s.trim().split(/\s+/).filter(Boolean).map(s=>({s,x:c.x})));
-    let ach=null;
-    if(!/(^|\s)(SUB)?TOTAL|BASE DE C|VALOR DO|VALOR TOTAL|DESCONTO|FRETE|TROCO/i.test(l.txt))
-      for(let j=1;j+2<tk.length&&!ach;j++){
-        const q=pdfNum(tk[j].s), u=pdfNum(tk[j+1].s), t=pdfNum(tk[j+2].s);
-        if(q>0&&q<=100000&&u>0&&t>0&&tk[j+1].s.includes(",")&&tk[j+2].s.includes(",")&&Math.abs(q*u-t)<=Math.max(0.05,t*0.006)&&Math.abs(q-Math.round(q))<0.001) ach={j,q:Math.round(q),u,t};
-      }
-    if(ach){
-      const pre=tk.slice(0,ach.j);
-      if(pre.length&&UN.test(pre[pre.length-1].s)) pre.pop();
-      while(pre.length>1&&/^[\d\/.\-]+$/.test(pre[pre.length-1].s)) pre.pop();
-      if(pre.length>1&&UN.test(pre[pre.length-1].s)) pre.pop();
-      let cod="";
-      const gr=pre[0]&&pre[0].s.match(/^(\d{8,14})([A-Za-zÀ-ú].*)$/); if(gr) pre.splice(0,1,{s:gr[1],x:pre[0].x},{s:gr[2],x:pre[0].x});
-      if(pre.length>1&&/\d/.test(pre[0].s)&&/^[A-Z0-9.\-\/_]+$/i.test(pre[0].s)) cod=pre.shift().s;
-      const nome=pre.map(x=>x.s).join(" ").trim()||cod;
-      if(!/[A-Za-zÀ-ú]/.test(nome)) return;
-      const ean=/^\d{8,14}$/.test(cod)&&!/^0+$/.test(cod)?cod:"";
-      ult={o:{ean,cProd:ean?"":cod,nome,q:ach.q,custo:ach.u},x0:pre.length?pre[0].x:0,xf:tk[ach.j].x}; itens.push(ult); cont=0; return;
+async function pdfRender(buf,escala=2){ // páginas do PDF como imagem (para OCR)
+  const lib=await carregaPdfJs(), doc=await lib.getDocument({data:buf}).promise, cs=[];
+  for(let n=1;n<=Math.min(doc.numPages,10);n++){
+    const pg=await doc.getPage(n), vp=pg.getViewport({scale:escala}), c=document.createElement("canvas");
+    c.width=vp.width; c.height=vp.height; await pg.render({canvasContext:c.getContext("2d"),viewport:vp}).promise; cs.push(c);
+  }
+  return cs;
+}
+let _tess=null;
+function carregaTesseract(){
+  if(_tess) return _tess;
+  _tess=new Promise((ok,er)=>{ if(window.Tesseract) return ok(window.Tesseract);
+    const sc=document.createElement("script"); sc.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+    sc.onload=()=>ok(window.Tesseract); sc.onerror=()=>{ _tess=null; er(new Error("Não consegui carregar o leitor de imagem. Verifique a internet.")); };
+    document.head.appendChild(sc); });
+  return _tess;
+}
+async function ocrLinhas(imagens,prog){ // lê o texto de imagens (PDF escaneado ou foto)
+  const T=await carregaTesseract();
+  const w=await T.createWorker("por",1,{logger:m=>{ if(m.status==="recognizing text"&&prog) prog(m.progress); }});
+  const out=[];
+  try{
+    for(let k=0;k<imagens.length;k++){
+      if(prog) prog(0,k+1,imagens.length);
+      const {data}=await w.recognize(imagens[k]);
+      (data.lines||[]).forEach(l=>{ const cells=(l.words||[]).filter(x=>x.text&&x.text.trim()).map(x=>({s:x.text.trim(),x:x.bbox.x0/2}));
+        if(cells.length) out.push({y:-l.bbox.y0,cells,txt:cells.map(c=>c.s).join(" ")}); });
     }
-    // descrição que quebrou para a linha de baixo (só dentro da coluna da descrição)
-    if(ult&&cont<2&&l.txt.length<80&&!/\d+,\d{2}\b/.test(l.txt)&&l.cells[0].x>=ult.x0-4&&l.cells[l.cells.length-1].x<ult.xf
-       &&!/DADOS|CÁLCULO|CALCULO|TRANSPORT|INFORMA|RESERVADO|ISSQN|EMITENTE|DESTINAT/i.test(l.txt)){
-      ult.o.nome+=" "+l.txt; cont++; return; }
-    if(l.txt) { ult=null; }
-  });
-  if(!itens.length) throw new Error("Não consegui achar os itens neste PDF. Use o \"Cupom fiscal sem XML\" para lançar à mão, ou peça o XML da nota ao fornecedor.");
+  } finally { await w.terminate(); }
+  return out;
+}
+// número em formato brasileiro ou americano → {v, dec}
+const pdfNum=t=>{ t=String(t).replace(/^R\$/i,"").replace(/[;:]$/,"");
+  let m;
+  if(/^\d{1,3}(\.\d{3})+,\d+$/.test(t)||/^\d+,\d+$/.test(t)) return {v:parseFloat(t.replace(/\./g,"").replace(",",".")),dec:true};
+  if(/^\d{1,3}(,\d{3})+\.\d{2}$/.test(t)||/^\d+\.\d{2}$/.test(t)) return {v:parseFloat(t.replace(/,/g,"")),dec:true};
+  if(/^\d{1,3}(\.\d{3})+$/.test(t)) return {v:parseInt(t.replace(/\./g,""),10),dec:false};
+  if(/^\d+$/.test(t)) return {v:parseInt(t,10),dec:false,dig:t.length};
+  if((m=t.match(/^(\d{1,4})(x|un|und|unid|pc|pç|pçs|pcs|peças?)$/i))||(m=t.match(/^x(\d{1,4})$/i))) return {v:parseInt(m[1],10),dec:false,qt:true};
+  return null; };
+function lerPDF(linhas,origem){
+  if(!linhas.length) throw new Error("Não encontrei texto neste arquivo.");
+  const tudo=linhas.map(l=>l.txt).join("\n"), danfe=/DANFE|DOCUMENTO AUXILIAR DA NOTA/i.test(tudo);
+  const UN=/^(UN|UND|UNID|UNI|PC|PÇ|PCS|PCA|PÇS|PR|PAR|CX|KG|JG|KIT|DZ|CJ|CONJ|MT|R\$|X|QTD|QTDE)$/i;
+  const LETRA=/[A-Za-zÀ-ú]{2}/;
+  const PULA=/(^|\s)(SUB)?TOTAL\b|BASE DE C|VALOR DO|VALOR TOTAL|^DESCONTO|^FRETE|TROCO|PAGAMENTO|PARCELA|VENCIMENTO|DUPLICATA|^SALDO/i;
+  const toks=l=>l.cells.flatMap(c=>c.s.replace(/R\$\s*/gi,"R$ ").trim().split(/\s+/).filter(Boolean).map(s=>({s,x:c.x,n:pdfNum(s)})));
+  // monta o item a partir dos tokens que sobraram (descrição e código)
+  const monta=(tk,usados,q,u)=>{
+    const rest=tk.filter((t,i)=>!usados.includes(i));
+    const iL=rest.findIndex(t=>LETRA.test(t.s)&&!UN.test(t.s)); if(iL<0) return null;
+    let fim=-1; rest.forEach((t,i)=>{ if(LETRA.test(t.s)&&!UN.test(t.s)) fim=i; });
+    while(fim+1<rest.length&&/^[A-Z0-9]{1,3}$/i.test(rest[fim+1].s)&&!UN.test(rest[fim+1].s)&&!(rest[fim+1].n&&rest[fim+1].n.dig>=3)) fim++;
+    let cod="", ini=iL;
+    for(let i=iL-1;i>=0;i--){ const t=rest[i]; if(/\d/.test(t.s)&&/^[A-Z0-9.\-\/_]{3,20}$/i.test(t.s)&&!(t.n&&t.n.dec)){ cod=t.s; break; } }
+    let parte=rest.slice(ini,fim+1);
+    const gr=parte[0]&&parte[0].s.match(/^(\d{8,14})([A-Za-zÀ-ú].*)$/); if(gr){ cod=gr[1]; parte[0]={s:gr[2],x:parte[0].x}; }
+    if(!cod&&parte.length>1&&/\d/.test(parte[0].s)&&/^[A-Z0-9.\-\/_]{3,20}$/i.test(parte[0].s)) cod=parte.shift().s;
+    const nome=parte.map(t=>t.s).join(" ").replace(/^[-–:·•\s]+|[-–:·•\s]+$/g,"").trim(); if(!LETRA.test(nome)) return null;
+    const ean=/^\d{8,14}$/.test(cod)&&!/^0+$/.test(cod)?cod:"";
+    return {o:{ean,cProd:ean?"":cod,nome,q,custo:u},x0:parte.length?parte[0].x:0};
+  };
+  const acha=(l,solto)=>{
+    if(PULA.test(l.txt)) return null;
+    const tk=toks(l), ns=tk.map((t,i)=>({i,...t.n})).filter(t=>t.v!=null);
+    const okQ=n=>n.v>=1&&n.v<=9999&&Math.abs(n.v-Math.round(n.v))<0.001&&!(n.dig>=5);
+    // quantidade × unitário = total (em qualquer ordem dos dois primeiros)
+    for(let c=2;c<ns.length;c++) for(let b=1;b<c;b++) for(let a=0;a<b;a++){
+      const t=ns[c]; if(!t.dec) continue;
+      for(const [q,u] of [[ns[a],ns[b]],[ns[b],ns[a]]]){
+        if(!okQ(q)||!u.dec||!(u.v>0)) continue;
+        if(Math.abs(q.v*u.v-t.v)<=Math.max(0.05,t.v*0.006)){
+          const r=monta(tk,[q.i,u.i,t.i],Math.round(q.v),u.v); if(r){ r.xf=tk[Math.min(q.i,u.i,t.i)].x; return r; } }
+      }
+    }
+    if(!solto) return null;
+    // modo solto: linha com descrição e um preço (quantidade 1, ou a que estiver marcada como "2x", "2 un"...)
+    const dec=ns.filter(n=>n.dec&&n.v>0); if(!dec.length||!LETRA.test(l.txt)) return null;
+    const u=dec[0], qn=ns.find(n=>n.qt)||ns.find(n=>!n.dec&&okQ(n)&&n.i<u.i&&n.v<=500&&!(n.dig>=3));
+    const q=qn?Math.round(qn.v):1;
+    let pu=u.v; if(dec.length>=2&&q>1&&Math.abs(dec[1].v-q*u.v)>0.05&&Math.abs(dec[0].v-q*dec[1].v)<=0.05) pu=dec[1].v;
+    const r=monta(tk,dec.map(d=>d.i).concat(qn?[qn.i]:[]),q,pu); if(r) r.xf=tk[u.i].x; return r;
+  };
+  const varre=solto=>{ const itens=[]; let ult=null, cont=0;
+    linhas.forEach(l=>{
+      const r=acha(l,solto);
+      if(r){ ult=r; itens.push(r); cont=0; return; }
+      if(ult&&cont<2&&l.txt.length<80&&!/\d+[,.]\d{2}\b/.test(l.txt)&&LETRA.test(l.txt)&&l.cells[0].x>=ult.x0-4&&l.cells[l.cells.length-1].x<ult.xf
+         &&!l.txt.includes(":")&&!PULA.test(l.txt)
+         &&!/DADOS|CÁLCULO|CALCULO|TRANSPORT|INFORMA|RESERVADO|ISSQN|EMITENTE|DESTINAT|OBSERVA|PAGAMENTO|PIX|BOLETO|CNPJ|TELEFONE|ENDERE|ASSINA|OBRIGAD/i.test(l.txt)){ ult.o.nome+=" "+l.txt; cont++; return; }
+      ult=null; });
+    return itens; };
+  let itens=varre(false), solto=false;
+  if(!itens.length){ itens=varre(true); solto=true; }
+  if(!itens.length) throw new Error("Não consegui achar itens com preço neste arquivo. Use o \"Cupom fiscal sem XML\" para lançar à mão.");
   const chv=(tudo.match(/(?:\d{4}\s?){10}\d{4}/)||[""])[0].replace(/\s/g,"");
   let forn=((tudo.match(/RECEBEMOS DE\s+(.+?)\s+OS PRODUTOS/i)||[])[1]||"").trim();
   if(!forn){ const k=linhas.findIndex(l=>/IDENTIFICA[ÇC][ÃA]O DO EMITENTE/i.test(l.txt)); if(k>=0&&linhas[k+1]) forn=linhas[k+1].txt; }
-  if(!forn&&!danfe) forn=(linhas.find(l=>/[A-Za-z]{3}/.test(l.txt))||{}).txt||"";
-  const num=((tudo.match(/N[º°o]\.?\s*:?\s*(\d{3}\.\d{3}\.\d{3}|\d{3,9})\b/i)||[])[1]||"").replace(/\D/g,"").replace(/^0+/,"");
-  const dt=s=>{ const m=s&&s.match(/(\d{2})\/(\d{2})\/(\d{4})/); return m?`${m[3]}-${m[2]}-${m[1]}`:""; };
-  const ke=linhas.findIndex(l=>/EMISS[ÃA]O/i.test(l.txt));
+  if(!forn){ const r=linhas.find(l=>/RAZ[ÃA]O SOCIAL|FORNECEDOR|EMPRESA/i.test(l.txt)); if(r) forn=r.txt.replace(/.*?(RAZ[ÃA]O SOCIAL|FORNECEDOR|EMPRESA)\s*:?\s*/i,""); }
+  if(!forn&&!danfe) forn=(linhas.find(l=>/[A-Za-z]{3}/.test(l.txt)&&!/^(PEDIDO|OR[ÇC]AMENTO|ROMANEIO|DATA|REF|PRODUTO|ITEM|DESCRI|C[ÓO]D|QTD)/i.test(l.txt))||{}).txt||"";
+  forn=forn.replace(/\s*[-–|]\s*(PEDIDO|OR[ÇC]AMENTO|ROMANEIO|NOTA|NF|INVOICE)\b.*$/i,"").trim();
+  const num=((tudo.match(/N[º°o]\.?\s*:?\s*(\d{3}\.\d{3}\.\d{3}|\d{3,9})\b/i)||tudo.match(/(?:PEDIDO|OR[ÇC]AMENTO|ROMANEIO|NOTA)\s*(?:N[º°o]\.?)?\s*:?\s*#?(\d{2,9})\b/i)||[])[1]||"").replace(/\D/g,"").replace(/^0+/,"");
+  const dt=s=>{ const iso=s&&s.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/); if(iso) return iso[0]; const m=s&&s.match(/(\d{2})[\/.\-](\d{2})[\/.\-](\d{2,4})/); if(!m) return ""; const y=m[3].length===2?"20"+m[3]:m[3]; return `${y}-${m[2]}-${m[1]}`; };
+  const ke=linhas.findIndex(l=>/EMISS[ÃA]O|DATA/i.test(l.txt));
   const data=(ke>=0&&(dt(linhas[ke].txt)||dt((linhas[ke+1]||{}).txt)||dt((linhas[ke+2]||{}).txt)))||dt(tudo)||hojeISO();
-  return {origem:danfe?"PDF NF-e (DANFE)":"PDF do fornecedor",tipo:"PDF",forn:forn.slice(0,80)||"—",numero:num,chave:chv.length===44?chv:"",data,
-    nota:"Itens lidos do PDF. Confira descrição, quantidade e custo de cada linha antes de dar entrada (descontos da nota não são descontados do custo).",
+  return {origem:origem||(danfe?"PDF NF-e (DANFE)":"PDF do fornecedor"),tipo:"PDF",forn:forn.slice(0,80)||"—",numero:num,chave:chv.length===44?chv:"",data,
+    nota:(solto?"Neste arquivo não havia quantidade × valor unitário = total, então cada linha com preço virou um item (quantidade 1 quando não estava escrita). ":"")+
+      "Itens lidos do arquivo: confira descrição, quantidade e custo de cada linha antes de dar entrada. Desmarque o que não for produto.",
     itens:itens.map(i=>impItem(i.o))};
 }
 function viewImportar(){
@@ -3948,13 +4009,13 @@ function impInicio(){
         <div class="hint">${esc(c.forn)} · ${fmtDate(c.data)} · ${c.itens.length} itens · ${c.pecas} peças · bruto ${brl(c.bruto)} − ${Math.round(c.desconto*100)}% = <b>${brl(c.final)}</b></div></div>
       <button class="btn" data-pend="${k}">Abrir conferência</button></div></div>`).join("")}
     <div class="grid2" style="margin-top:0;grid-template-columns:1fr 1fr">
-      <div class="card"><div class="card-h"><h3>XML ou PDF da nota</h3><span class="hint">NF-e · NFC-e · CF-e SAT · DANFE em PDF</span></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
+      <div class="card"><div class="card-h"><h3>XML ou PDF da nota</h3><span class="hint">XML · qualquer PDF · foto</span></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
         <label id="im_drop" class="infobox" style="align-items:center;text-align:center;padding:30px 16px;cursor:pointer;border-style:dashed;border-width:2px">
           <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14l3 3 3-3"/></svg>
-          <b>Clique para escolher o arquivo .xml ou .pdf</b><span class="hint">ou arraste o arquivo aqui</span>
-          <input type="file" id="im_file" accept=".xml,.pdf,text/xml,application/pdf" hidden></label>
+          <b>Clique para escolher o XML, PDF ou foto</b><span class="hint">ou arraste o arquivo aqui</span>
+          <input type="file" id="im_file" accept=".xml,.pdf,text/xml,application/pdf,image/*" hidden></label>
         <div class="err" id="im_ferr" style="min-height:0"></div>
-        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML (ou são lidos do PDF). O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.</div>
+        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML. De um PDF (nota, pedido, romaneio, orçamento) ou de uma foto, o sistema lê as linhas que têm preço. O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.</div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Cupom fiscal sem XML</h3></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
         <div class="hint">Para cupom em papel (ou foto/vídeo do cupom), comece uma conferência em branco e lance os itens. Os produtos com código já cadastrado são reconhecidos automaticamente.</div>
@@ -3971,14 +4032,24 @@ function impInicio(){
     </table></div></div></div>
   </div>`;
   const abrir=f=>{ if(!f)return; const r=new FileReader(), ferr=$("#im_ferr");
-    const pdf=/\.pdf$/i.test(f.name)||f.type==="application/pdf";
+    const pdf=/\.pdf$/i.test(f.name)||f.type==="application/pdf", img=/^image\//.test(f.type)||/\.(jpe?g|png|webp|bmp)$/i.test(f.name);
+    const msg=t=>{ ferr.style.color="var(--muted)"; ferr.textContent=t; };
+    const prog=(p,k,n)=>msg(n?`Lendo a imagem da página ${k} de ${n}… (a primeira vez demora um pouco)`:`Lendo a imagem… ${Math.round(p*100)}%`);
     const segue=nota=>guardAdmin(()=>{IMP=nota; viewImportar();},"A nota mostra custos de compra. Digite a senha do administrador para conferir e importar.");
     r.onload=async()=>{ let nota;
-      try{ if(pdf){ ferr.style.color="var(--muted)"; ferr.textContent="Lendo o PDF…"; nota=lerPDF(await pdfLinhas(r.result)); ferr.textContent=""; ferr.style.color=""; }
-           else nota=lerXML(String(r.result)); }
+      try{
+        if(pdf){ msg("Lendo o PDF…"); let ls=await pdfLinhas(r.result.slice(0)), tentou=false;
+          try{ nota=lerPDF(ls); }catch(e){ nota=null; }
+          if(!nota||ls.length<3){ tentou=true; msg("O PDF parece ser uma imagem — lendo o texto da imagem…");
+            const ls2=await ocrLinhas(await pdfRender(r.result),prog); nota=lerPDF(ls2,"PDF escaneado (lido da imagem)"); }
+        }
+        else if(img){ msg("Lendo a foto…"); nota=lerPDF(await ocrLinhas([f],prog),"Foto do documento (lida da imagem)"); }
+        else nota=lerXML(String(r.result));
+        ferr.textContent=""; ferr.style.color="";
+      }
       catch(e){ ferr.style.color=""; ferr.textContent=e.message||"Não consegui ler este arquivo."; return; }
       segue(nota); };
-    if(pdf) r.readAsArrayBuffer(f); else r.readAsText(f); };
+    if(pdf) r.readAsArrayBuffer(f); else if(img) r.onload(); else r.readAsText(f); };
   $("#im_file").addEventListener("change",e=>abrir(e.target.files[0]));
   $("#view").querySelectorAll("[data-pend]").forEach(b=>b.addEventListener("click",()=>{
     const c=pend[+b.dataset.pend];
