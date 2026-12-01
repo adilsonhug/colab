@@ -539,6 +539,7 @@ const NAV=[
   {id:"caixa",label:"Caixa",icon:'<rect x="2" y="7" width="20" height="13" rx="2"/><path d="M6 7V4h12v3M2 12h20M10 16h4"/>'},
   {id:"vendas",label:"Vendas",icon:'<path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13 5.4 5M7 13l-2.3 4.6A1 1 0 0 0 5.6 19H17M7 13h10"/><circle cx="9" cy="21" r="1"/><circle cx="18" cy="21" r="1"/>'},
   {id:"trocas",label:"Trocas / Devoluções",icon:'<path d="M3 7h13l-3-3M21 17H8l3 3"/>'},
+  {id:"credito",label:"Crédito de clientes",icon:'<rect x="2" y="6" width="20" height="14" rx="2"/><path d="M2 10h20M16 15h2M6 6V4h12v2"/>'},
   {id:"clientes",label:"Clientes / Cashback",icon:'<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/><circle cx="18" cy="15" r="3"/><path d="M18 13.5v3M16.5 15h3"/>'},
   {id:"estoque",label:"Estoque",icon:'<path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>'},
   {id:"inventario",label:"Inventário",icon:'<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/>'},
@@ -575,10 +576,10 @@ $("#theme").addEventListener("click",()=>{
 /* ---------------- VIEWS ---------------- */
 function route(){
   if(NAV.some(i=>i.id===current&&i.admin)&&SESSION.role!=="admin") current="dash"; // abas só do administrador
-  const titles={dash:"Painel",pdv:"Nova venda",vendas:"Vendas & Caixa",estoque:"Estoque",entradas:"Relatório de entradas",importar:"Importar nota / cupom",inventario:"Inventário",despesas:"Despesas",fech:"Fechamento do mês",comissao:"Comissão",saidas:"Condicional e costureira",folha:"Vendas para funcionários — desconto em folha",trocas:"Trocas e devoluções",clientes:"Clientes e cashback",loja:"Loja virtual — site e pedidos",caixa:"Caixa — abertura e fechamento",conta:SESSION.role==="admin"?"Painel de controle — usuários":"Minha conta"};
+  const titles={dash:"Painel",pdv:"Nova venda",vendas:"Vendas & Caixa",estoque:"Estoque",entradas:"Relatório de entradas",importar:"Importar nota / cupom",inventario:"Inventário",despesas:"Despesas",fech:"Fechamento do mês",comissao:"Comissão",saidas:"Condicional e costureira",folha:"Vendas para funcionários — desconto em folha",trocas:"Trocas e devoluções",credito:"Crédito de clientes",clientes:"Clientes e cashback",loja:"Loja virtual — site e pedidos",caixa:"Caixa — abertura e fechamento",conta:SESSION.role==="admin"?"Painel de controle — usuários":"Minha conta"};
   $("#pageTitle").textContent=titles[current];
   $("#topExtra").innerHTML="";
-  ({dash:viewDash,pdv:viewPDV,importar:viewImportar,vendas:viewVendas,estoque:viewEstoque,entradas:viewEntradas,inventario:viewInventario,despesas:viewDespesas,fech:viewFech,comissao:viewComissao,saidas:viewSaidas,folha:viewFolha,trocas:viewTrocas,clientes:viewClientes,loja:viewLoja,caixa:viewCaixa,conta:viewConta}[current])();
+  ({dash:viewDash,pdv:viewPDV,importar:viewImportar,vendas:viewVendas,estoque:viewEstoque,entradas:viewEntradas,inventario:viewInventario,despesas:viewDespesas,fech:viewFech,comissao:viewComissao,saidas:viewSaidas,folha:viewFolha,trocas:viewTrocas,credito:viewCredito,clientes:viewClientes,loja:viewLoja,caixa:viewCaixa,conta:viewConta}[current])();
 }
 
 let DASH_ANO=MES_ATUAL.slice(0,4), DASH_DIA="g";
@@ -781,7 +782,7 @@ function viewVendas(){
   const tdFrete=f=>`<td class="num tnum" style="color:${+f>0?"#7a4fd1":"var(--muted)"}">${+f>0?brl(+f):"—"}</td>`;
   const ativo=VF.vend||VF.tipo||VF.pay||VF.cat||VF.q||dfAtivo(VF.d);
   // devoluções aparecem na lista, marcadas, mas não somam no total (o faturamento só conta o que o cliente pagou)
-  const devs=VF.vend||VF.tipo||(VF.pay&&VF.pay!=="Devolução")?[]:DEVOLUCOES.filter(d=>dfMatch(d.data,VF.d)
+  const devs=VF.vend||VF.tipo||(VF.pay&&VF.pay!=="Devolução")?[]:DEVOLUCOES.filter(d=>!d.manual&&dfMatch(d.data,VF.d)
     &&(!q||busca([d.cliente,d.motivo,d.cod,...d.itens.map(i=>i.nome)],q))&&(!VF.cat||d.itens.some(i=>i.cat===VF.cat)));
   // canceladas: aparecem riscadas e não somam (filtro de pagamento "Cancelada" mostra só elas)
   const cancs=VF.vend||VF.tipo||(VF.pay&&VF.pay!=="Cancelada")?[]:CANCELADAS.filter(v=>dfMatch(v.dataISO,VF.d)&&(!q||busca([v.desc,v.cancelada.motivo],q))&&(!VF.cat||(v.cats||[]).includes(VF.cat)));
@@ -2636,7 +2637,7 @@ const valesAbertos=()=>DEVOLUCOES.filter(d=>d.destino==="vale"&&d.saldo>0.009);
 const horaAgora=()=>new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
 let DEVF="todas";
 function viewTrocas(){
-  const mes=hojeISO().slice(0,7), doMes=DEVOLUCOES.filter(d=>String(d.data).startsWith(mes));
+  const mes=hojeISO().slice(0,7), doMes=DEVOLUCOES.filter(d=>!d.manual&&String(d.data).startsWith(mes));
   const abertos=valesAbertos();
   const lista=(DEVF==="vales"?abertos:DEVOLUCOES).slice().sort((a,b)=>String(b.data).localeCompare(String(a.data))||b.id-a.id);
   const din=doMes.filter(d=>d.destino==="dinheiro");
@@ -2657,7 +2658,7 @@ function viewTrocas(){
         <td class="tnum">${fmtDate(d.data)}<div class="hint">${esc(d.hora||"")} · ${esc(d.user||"")}</div></td>
         <td><b>${esc(d.cliente)}</b>${d.contato?`<div class="hint">${esc(d.contato)}</div>`:""}</td>
         <td style="max-width:280px"><div class="hint" style="color:var(--fg)">${d.itens.map(i=>`${i.qtd>1?i.qtd+"× ":""}${esc(i.nome)} <span style="color:var(--muted)">(${esc(i.cor||"")}${i.cor&&i.tam?" · ":""}${esc(i.tam||"")})</span>`).join("<br>")}</div>${d.estoque===false?`<div class="hint" style="color:var(--warn)">não voltou ao estoque</div>`:""}</td>
-        <td>${esc(d.motivo)}${d.obs?`<div class="hint">${esc(d.obs)}</div>`:""}</td>
+        <td>${esc(d.motivo)}${d.obs?`<div class="hint">${esc(d.obs)}</div>`:""}${d.manual?`<div class="hint">lançado na aba Crédito</div>`:""}</td>
         <td>${d.destino==="vale"?`<span class="chip" style="color:#0e8a8a;background:#0e8a8a1f">Vale ${esc(d.cod)}</span><div class="hint">${d.saldo>0.009?`saldo ${brl(d.saldo)}`:"já usado"}</div>`:`<span class="chip crit">Dinheiro devolvido</span>${d.autor?`<div class="hint">aut.: ${esc(d.autor)}</div>`:""}`}</td>
         <td class="num tnum">${brl(d.valor)}</td>
         <td style="text-align:right;white-space:nowrap">${d.destino==="vale"&&d.saldo>0.009?`<button class="btn sm" data-usar="${d.id}">Usar na venda</button>`:""}
@@ -2680,7 +2681,7 @@ function excluirDevolucao(id){
   askAdminPw(()=>{
     if(!confirm(`Excluir a devolução de ${d.cliente} (${brl(d.valor)})?${pecas}`)) return;
     if(d.estoque!==false) d.itens.forEach(i=>{ const p=ESTOQUE.find(x=>x.sku===i.sku); if(p) p.qtd=Math.max(0,p.qtd-i.qtd); });
-    DEVOLUCOES=DEVOLUCOES.filter(x=>x!==d); viewTrocas();
+    DEVOLUCOES=DEVOLUCOES.filter(x=>x!==d); closeModal(); route();
     toast(`Devolução de ${d.cliente} excluída.`);
   },`Excluir a devolução de ${esc(d.cliente)} (${brl(d.valor)}${d.cod?` · vale ${esc(d.cod)}`:""}). Confirme com a senha do administrador.`);
 }
@@ -2818,7 +2819,7 @@ function modalNovaDevolucao(venda){
         ...(venda?{venda:{id:venda.id,data:venda.dataISO,hora:venda.hora||""}}:{})};
       DEVOLUCOES.push(d); salvaCliente(dados.tel,dados.cliente); closeModal();
       if(trocar) return usarVale(d.id);
-      DEVF="todas"; current="trocas"; renderNav(); route();
+      DEVF="todas"; if(current!=="credito") current="trocas"; renderNav(); route();
       toast(destino==="vale"?`Vale ${d.cod} de ${brl(valor)} para ${cliente}.`:`Devolução de ${brl(valor)} em dinheiro registrada.`);
     };
     if(destino==="dinheiro") return guardAdmin(fazer,`Devolver ${brl(valor)} em dinheiro para ${esc(cliente)}. Confirme com a senha do administrador.`);
@@ -2826,6 +2827,134 @@ function modalNovaDevolucao(venda){
   };
   $("#dv_ok").addEventListener("click",()=>registrar(false));
   $("#dv_trocar").addEventListener("click",()=>registrar(true));
+}
+
+/* ---------------- CRÉDITO DE CLIENTES ----------------
+   Junta por cliente (telefone) todos os vales-troca: os que vieram de devolução de peças e os lançados à mão
+   (ex.: devolução feita antes do sistema). O crédito é usado como pagamento na Nova venda (campo Vale-troca). */
+let CRF={q:"",todos:false};
+function creditosClientes(){
+  const g=[];
+  DEVOLUCOES.filter(d=>d.destino==="vale").slice().sort((a,b)=>String(a.data).localeCompare(String(b.data))||a.id-b.id).forEach(d=>{
+    let c=g.find(x=>d.tel?telEq(x.tel,d.tel):(!x.tel&&semAcento(x.nome).toLowerCase()===semAcento(d.cliente||"").toLowerCase()));
+    if(!c){ c={tel:d.tel||"",nome:d.cliente||"",vales:[]}; g.push(c); }
+    c.vales.push(d); if(d.cliente) c.nome=d.cliente;
+    const cad=d.tel&&clienteDe(d.tel); if(cad&&cad.nome) c.nome=cad.nome; });
+  g.forEach(c=>{ c.saldo=+c.vales.reduce((s,d)=>s+d.saldo,0).toFixed(2); c.total=+c.vales.reduce((s,d)=>s+d.valor,0).toFixed(2);
+    c.usos=VENDAS.filter(v=>v.vale&&c.vales.some(d=>d.id===v.vale.id));
+    c.ult=[...c.vales.map(d=>d.data),...c.usos.map(v=>v.dataISO)].sort().pop()||""; });
+  return g;
+}
+function msgCredito(c){
+  const nome=String(c.nome||"").trim().split(/\s+/)[0]||"";
+  return `Olá${nome?", "+nome:""}! 😊\nVocê tem ${brl(c.saldo)} de crédito na COLAB Clothing para usar na sua próxima compra. É só passar na loja! 🖤`;
+}
+function viewCredito(){
+  const todos=creditosClientes(), abertos=todos.filter(c=>c.saldo>0.009), mes=hojeISO().slice(0,7);
+  const q=semAcento(CRF.q).toLowerCase().trim(), qd=CRF.q.replace(/\D/g,"");
+  const lista=(CRF.todos?todos:abertos).filter(c=>!q||semAcento(c.nome).toLowerCase().includes(q)||(qd.length>=3&&c.tel.includes(qd))||c.vales.some(d=>String(d.cod).toLowerCase().includes(q)))
+    .sort((a,b)=>b.saldo-a.saldo||String(b.ult).localeCompare(String(a.ult)));
+  const usadoMes=VENDAS.filter(v=>v.vale&&String(v.dataISO).startsWith(mes)).reduce((s,v)=>s+v.vale.valor,0);
+  const geradoMes=DEVOLUCOES.filter(d=>d.destino==="vale"&&String(d.data).startsWith(mes)).reduce((s,d)=>s+d.valor,0);
+  $("#view").innerHTML=`
+  <div class="section">
+    <div class="tiles compact" style="margin-bottom:14px">
+      <div class="tile"><div class="lbl"><span class="dot" style="background:#0e8a8a"></span>Crédito em aberto</div><div class="val tnum">${brl(abertos.reduce((s,c)=>s+c.saldo,0))}</div><div class="sub">${abertos.length} cliente(s) com crédito</div></div>
+      <div class="tile"><div class="lbl">Crédito gerado no mês</div><div class="val tnum">${brl(geradoMes)}</div><div class="sub">devoluções e lançamentos</div></div>
+      <div class="tile"><div class="lbl">Crédito usado no mês</div><div class="val tnum">${brl(usadoMes)}</div><div class="sub">abatido em compras</div></div>
+    </div>
+    <div class="toolbar">
+      <button class="btn" id="cr_novo">+ Lançar crédito</button>
+      <button class="btn ghost" id="cr_dev" title="Cliente trouxe as peças: elas voltam ao estoque e viram crédito">+ Devolução com peças</button>
+      <input class="inp" id="cr_q" placeholder="Buscar por nome, telefone ou nº do vale" value="${esc(CRF.q)}" style="flex:1;min-width:200px" autocomplete="off">
+      <div class="sizes" id="cr_f"><button type="button" data-f="0" class="${CRF.todos?"":"on"}">Com saldo</button><button type="button" data-f="1" class="${CRF.todos?"on":""}">Todos</button></div>
+    </div>
+    <div class="card"><div class="card-b pad0"><div class="tw"><table>
+      <thead><tr><th>Cliente</th><th>Vales</th><th class="num">Crédito total</th><th class="num">Já usado</th><th class="num">Saldo</th><th>Último mov.</th><th></th></tr></thead>
+      <tbody>${lista.length?lista.map(c=>{ const k=todos.indexOf(c);
+        return `<tr data-cr="${k}" style="cursor:pointer" title="Ver o extrato">
+        <td><b>${esc(c.nome||"—")}</b><div class="hint">${c.tel?esc(telFmt(c.tel)):"sem telefone"}</div></td>
+        <td style="max-width:220px"><div class="hint" style="color:var(--fg)">${c.vales.map(d=>`<span style="${d.saldo>0.009?"":"color:var(--muted);text-decoration:line-through"}">${esc(d.cod)}</span>`).join(" · ")}</div></td>
+        <td class="num tnum">${brl(c.total)}</td>
+        <td class="num tnum" style="color:var(--muted)">${brl(c.total-c.saldo)}</td>
+        <td class="num tnum" style="font-weight:800;color:${c.saldo>0.009?"#0e8a8a":"var(--muted)"}">${brl(c.saldo)}</td>
+        <td class="tnum">${c.ult?fmtDate(c.ult):"—"}</td>
+        <td style="text-align:right;white-space:nowrap">${c.saldo>0.009?`<button class="btn sm" data-cruse="${k}">Usar na venda</button> `:""}${c.saldo>0.009&&telOk(c.tel)?`<a class="btn ghost sm" href="https://wa.me/55${c.tel}?text=${encodeURIComponent(msgCredito(c))}" target="_blank" rel="noopener" title="Avisar o cliente do saldo">WhatsApp</a>`:""}</td></tr>`; }).join("")
+        :`<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">${q?"Nenhum cliente com essa busca.":CRF.todos?"Nenhum crédito registrado ainda.":"Nenhum cliente com crédito em aberto."}</td></tr>`}</tbody>
+    </table></div></div></div>
+    <div class="hint" style="margin-top:10px">O crédito é usado na <b>Nova venda</b>, no campo “Vale-troca”: abate do total e só a diferença paga entra no faturamento. <b>Lançar crédito</b> é para quando não dá para bipar as peças (ex.: devolução feita antes do sistema) e pede a senha do administrador. Clique no cliente para ver o extrato.</div>
+  </div>`;
+  $("#cr_novo").addEventListener("click",()=>modalLancarCredito());
+  $("#cr_dev").addEventListener("click",()=>modalNovaDevolucao());
+  $("#cr_q").addEventListener("input",e=>{ CRF.q=e.target.value; const p=e.target.selectionStart; viewCredito(); const i=$("#cr_q"); i.focus(); i.setSelectionRange(p,p); });
+  $("#cr_f").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;CRF.todos=b.dataset.f==="1";viewCredito();});
+  $("#view").querySelectorAll("[data-cruse]").forEach(b=>b.addEventListener("click",e=>{ e.stopPropagation(); usarCredito(todos[+b.dataset.cruse]); }));
+  $("#view").querySelectorAll("[data-cr]").forEach(r=>r.addEventListener("click",e=>{ if(e.target.closest("a,button,input")) return; modalExtratoCredito(todos[+r.dataset.cr]); }));
+}
+// usa o vale de maior saldo (a Nova venda aceita um vale por compra; se tiver mais, escolhe no campo Vale-troca)
+function usarCredito(c){
+  const ab=c.vales.filter(d=>d.saldo>0.009).sort((a,b)=>b.saldo-a.saldo); if(!ab.length) return;
+  usarVale(ab[0].id);
+  if(ab.length>1) toast(`${c.nome||"O cliente"} tem ${ab.length} vales: selecionei o ${ab[0].cod} (${brl(ab[0].saldo)}). Os outros aparecem no campo Vale-troca.`);
+}
+function modalExtratoCredito(c){
+  const mov=[...c.vales.map(d=>({data:d.data,hora:d.hora||"",tipo:"in",d})),...c.usos.map(v=>({data:v.dataISO,hora:v.hora||"",tipo:"out",v}))]
+    .sort((a,b)=>String(b.data).localeCompare(String(a.data))||String(b.hora).localeCompare(String(a.hora)));
+  modal(`<h3>Crédito — ${esc(c.nome||"cliente")}</h3>
+    <div class="infobox" style="flex-direction:row;justify-content:space-between;align-items:center;gap:10px">
+      <div><b>${c.tel?esc(telFmt(c.tel)):"sem telefone"}</b><div class="hint">${c.vales.length} vale(s) · total ${brl(c.total)} · usado ${brl(c.total-c.saldo)}</div></div>
+      <div style="text-align:right"><div class="hint">Saldo</div><b class="tnum" style="font-size:20px;color:#0e8a8a">${brl(c.saldo)}</b></div></div>
+    <div class="tw" style="border:1px solid var(--border);border-radius:10px;max-height:45vh;overflow:auto"><table style="min-width:0">
+      <thead><tr><th>Data</th><th>Movimento</th><th class="num">Valor</th><th></th></tr></thead>
+      <tbody>${mov.map(m=>m.tipo==="in"?`<tr><td class="tnum">${fmtDate(m.data)}<div class="hint">${esc(m.hora)} · ${esc(m.d.user||"")}</div></td>
+          <td style="font-size:12px"><b>${esc(m.d.cod)}</b> · ${m.d.manual?"crédito lançado":"devolução"}${m.d.itens.length?`: ${m.d.itens.map(i=>`${i.qtd>1?i.qtd+"× ":""}${esc(i.nome)} ${esc(i.tam||"")}`).join(" + ")}`:""}
+            <div class="hint">${esc(m.d.motivo||"")}${m.d.obs?" · "+esc(m.d.obs):""} · ${m.d.saldo>0.009?`saldo ${brl(m.d.saldo)}`:"já usado"}</div></td>
+          <td class="num tnum" style="color:var(--good);font-weight:700">+${brl(m.d.valor)}</td>
+          <td style="text-align:right;white-space:nowrap">${m.d.saldo>0.009?`<button class="btn sm" data-xuse="${m.d.id}">Usar</button> `:""}<button class="btn ghost sm" data-xexc="${m.d.id}" title="Excluir (senha do administrador)">Excluir</button></td></tr>`
+        :`<tr><td class="tnum">${fmtDate(m.data)}<div class="hint">${esc(m.hora)} · ${esc(m.v.vend||"")}</div></td>
+          <td style="font-size:12px">usou o vale <b>${esc(m.v.vale.cod)}</b> numa compra de ${brl(m.v.valor+m.v.vale.valor+(m.v.cbUsado||0))}<div class="hint">${esc(m.v.desc||"")}${m.v.valor>0.009?` · pagou ${brl(m.v.valor)} a mais`:""}</div></td>
+          <td class="num tnum" style="color:var(--crit);font-weight:700">−${brl(m.v.vale.valor)}</td><td></td></tr>`).join("")}</tbody></table></div>
+    <div class="row">${telOk(c.tel)&&c.saldo>0.009?`<a class="btn ghost" style="margin-right:auto" href="https://wa.me/55${c.tel}?text=${encodeURIComponent(msgCredito(c))}" target="_blank" rel="noopener">💬 Avisar no WhatsApp</a>`:""}
+      <button class="btn ghost" id="xc_add">+ Lançar crédito</button><button class="btn ghost" data-close>Fechar</button>${c.saldo>0.009?`<button class="btn" id="xc_use">Usar na venda</button>`:""}</div>`,"wide");
+  $("#modalHost").querySelectorAll("[data-xuse]").forEach(b=>b.addEventListener("click",()=>{ closeModal(); usarVale(+b.dataset.xuse); }));
+  $("#modalHost").querySelectorAll("[data-xexc]").forEach(b=>b.addEventListener("click",()=>excluirDevolucao(+b.dataset.xexc)));
+  $("#xc_add").addEventListener("click",()=>modalLancarCredito(c));
+  $("#xc_use")?.addEventListener("click",()=>{ closeModal(); usarCredito(c); });
+}
+// crédito sem bipar peças (devolução antiga, acerto): vira um vale-troca como os outros; pede a senha do administrador
+function modalLancarCredito(c){
+  modal(`<h3>Lançar crédito para cliente</h3>
+    <div class="hint">Use quando o cliente comprou, devolveu e ficou com crédito, mas não dá para bipar as peças (ex.: devolução feita antes do sistema). Se as peças estão aqui e devem voltar ao estoque, use “+ Devolução com peças”.</div>
+    <div class="g g2">
+      <div class="field"><label>Cliente <span class="req">*</span></label><input class="inp" id="lc_cli" placeholder="Nome" value="${c?esc(c.nome||""):""}"></div>
+      <div class="field"><label>Telefone <span class="req">*</span></label><input class="inp" id="lc_tel" placeholder="(49) 9…" inputmode="tel" value="${c&&c.tel?esc(telFmt(c.tel)):""}"></div>
+    </div>
+    <div class="g g2">
+      <div class="field"><label>Valor do crédito <span class="req">*</span></label><input class="inp" id="lc_val" inputmode="decimal" placeholder="0,00"></div>
+      <div class="field"><label>Data da devolução</label><input class="inp" id="lc_data" type="date" value="${hojeISO()}" max="${hojeISO()}"></div>
+    </div>
+    <div class="field"><label>O que aconteceu <span class="req">*</span></label><input class="inp" id="lc_obs" maxlength="200" placeholder="Ex.: comprou 2 camisetas dia 10/11, devolveu 1"></div>
+    <div class="err" id="lc_err"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="lc_ok">🔒 Lançar crédito</button></div>`,"wide");
+  setTimeout(()=>$(c?"#lc_val":"#lc_cli")?.focus(),40);
+  const err=t=>{$("#lc_err").textContent=t;};
+  $("#lc_tel").addEventListener("change",e=>{ const t=telNum(e.target.value), a=telOk(t)&&clienteAchado(t); if(a&&a.nome&&!$("#lc_cli").value.trim()) $("#lc_cli").value=a.nome; });
+  $("#lc_ok").addEventListener("click",()=>{
+    const cliente=$("#lc_cli").value.trim(), tel=telNum($("#lc_tel").value), valor=+(parseNum($("#lc_val").value.replace(/\.(?=\d{3}(?:\D|$))/g,""))||0).toFixed(2), obs=$("#lc_obs").value.trim();
+    const data=$("#lc_data").value&&$("#lc_data").value<=hojeISO()?$("#lc_data").value:hojeISO();
+    if(!cliente) return err("Informe o nome do cliente.");
+    if(!telOk(tel)){ $("#lc_tel").focus(); return err("Informe o telefone do cliente com DDD (ex.: 49 99999-9999)."); }
+    if(!(valor>0)){ $("#lc_val").focus(); return err("Informe o valor do crédito."); }
+    if(!obs){ $("#lc_obs").focus(); return err("Conte o que aconteceu (fica no extrato do cliente)."); }
+    guardAdmin(()=>{
+      const id=DEVOLUCOES.reduce((m,x)=>Math.max(m,x.id),0)+1;
+      const d={id,cod:"VT-"+String(id).padStart(4,"0"),data,hora:horaAgora(),user:SESSION.name,cliente,contato:telFmt(tel),tel,
+        motivo:"Crédito lançado",obs,destino:"vale",estoque:false,itens:[],valor,saldo:valor,manual:true};
+      DEVOLUCOES.push(d); salvaCliente(tel,cliente); closeModal();
+      if(current!=="credito"){ current="credito"; renderNav(); } CRF.q=""; route();
+      toast(`Crédito ${d.cod} de ${brl(valor)} para ${cliente}.`);
+    },`Lançar ${brl(valor)} de crédito para ${esc(cliente)}. Confirme com a senha do administrador.`);
+  });
 }
 
 /* ---------------- CLIENTES E CASHBACK ----------------
