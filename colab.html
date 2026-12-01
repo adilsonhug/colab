@@ -2558,7 +2558,7 @@ function viewParcerias(){
   <div class="section">
     <div class="tiles compact" style="margin-bottom:14px">
       <div class="tile"><div class="lbl"><span class="dot" style="background:var(--warn)"></span>Saldo a pagar aos parceiros</div><div class="val tnum">${brl(aPagar)}</div><div class="sub">${PARCERIAS.filter(x=>(parcSaldo(x)||0)>0.009).length} parceiro(s) com saldo</div></div>
-      <div class="tile"><div class="lbl"><span class="dot" style="background:#7a4cc2"></span>Pago no mês</div><div class="val tnum">${brl(pagsMes.reduce((t,p)=>t+p.valor,0))}</div><div class="sub">peças ${brl(pagsMes.filter(p=>p.tipo==="pecas").reduce((t,p)=>t+p.valor,0))} · dinheiro ${brl(pagsMes.filter(p=>p.tipo==="dinheiro").reduce((t,p)=>t+p.valor,0))}${ADM()?` · custo das peças ${brl(pagsMes.filter(p=>p.tipo==="pecas").reduce((t,p)=>t+(p.custo||0),0))}`:""}</div></div>
+      <div class="tile"><div class="lbl"><span class="dot" style="background:#7a4cc2"></span>Pago no mês</div><div class="val tnum">${brl(pagsMes.reduce((t,p)=>t+p.valor,0))}</div><div class="sub">peças ${brl(pagsMes.filter(p=>p.tipo==="pecas").reduce((t,p)=>t+p.valor,0))} · dinheiro ${brl(pagsMes.filter(p=>p.tipo==="dinheiro").reduce((t,p)=>t+p.valor,0))}</div></div>
       <div class="tile"><div class="lbl">Aguardando contrapartida</div><div class="val tnum">${pend.length}</div><div class="sub">${pend.filter(parcAtrasada).length?`<b style="color:var(--crit)">${pend.filter(parcAtrasada).length} atrasada(s)</b>`:"nenhuma atrasada"}</div></div>
     </div>
     <div class="toolbar">
@@ -2574,7 +2574,7 @@ function viewParcerias(){
         <td style="max-width:280px"><div class="hint" style="color:var(--fg)">${pg.length?pg.map(p=>p.tipo==="pecas"
             ?p.itens.map(i=>`${i.qtd>1?i.qtd+"× ":""}${esc(i.nome)} <span style="color:var(--muted)">${esc([i.cor,i.tam].filter(Boolean).join(" · "))}</span>`).join("<br>")+(pg.length>1?` <span style="color:var(--muted)">(${fmtDate(p.data)})</span>`:"")
             :`💵 ${esc(p.pay)} ${brl(p.valor)} <span style="color:var(--muted)">(${fmtDate(p.data)})</span>`).join("<br>"):`<span style="color:var(--muted)">nada pago ainda</span>`}</div></td>
-        <td class="num tnum">${x.valorContra?`<div class="hint">negociado ${brl(x.valorContra)}</div>`:""}<b>${brl(parcPago(x))}</b>${ADM()&&pg.some(p=>p.custo)?`<div class="hint">custo peças ${brl(pg.reduce((t,p)=>t+(p.custo||0),0))}</div>`:""}${parcSaldoTxt(x)}</td>
+        <td class="num tnum">${x.valorContra?`<div class="hint">negociado ${brl(x.valorContra)}</div>`:""}<b>${brl(parcPago(x))}</b>${parcSaldoTxt(x)}</td>
         <td style="max-width:240px">${esc(x.contra||"—")}${x.prazo?`<div class="hint" style="${parcAtrasada(x)?"color:var(--crit);font-weight:700":""}">até ${fmtDate(x.prazo)}${parcAtrasada(x)?" — atrasada":""}</div>`:""}${x.obs?`<div class="hint">${esc(x.obs)}</div>`:""}</td>
         <td>${x.status==="ok"?`<span class="chip good">Recebida</span><div class="hint">${esc(x.ok.quando)}</div>${x.ok.obs?`<div class="hint">${/^https?:\/\//i.test(x.ok.obs)?`<a href="${esc(x.ok.obs)}" target="_blank" rel="noopener">ver post</a>`:esc(x.ok.obs)}</div>`:""}`
           :`<span class="chip ${parcAtrasada(x)?"crit":"warn"}">${parcAtrasada(x)?"Atrasada":"Aguardando"}</span>`}</td>
