@@ -538,8 +538,7 @@ const NAV=[
   {id:"pdv",label:"Nova venda",icon:'<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>'},
   {id:"caixa",label:"Caixa",icon:'<rect x="2" y="7" width="20" height="13" rx="2"/><path d="M6 7V4h12v3M2 12h20M10 16h4"/>'},
   {id:"vendas",label:"Vendas",icon:'<path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13 5.4 5M7 13l-2.3 4.6A1 1 0 0 0 5.6 19H17M7 13h10"/><circle cx="9" cy="21" r="1"/><circle cx="18" cy="21" r="1"/>'},
-  {id:"trocas",label:"Trocas / Devoluções",icon:'<path d="M3 7h13l-3-3M21 17H8l3 3"/>'},
-  {id:"credito",label:"Crédito de clientes",icon:'<rect x="2" y="6" width="20" height="14" rx="2"/><path d="M2 10h20M16 15h2M6 6V4h12v2"/>'},
+  {id:"trocas",label:"Trocas / Crédito",icon:'<path d="M3 7h13l-3-3M21 17H8l3 3"/>'},
   {id:"clientes",label:"Clientes / Cashback",icon:'<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/><circle cx="18" cy="15" r="3"/><path d="M18 13.5v3M16.5 15h3"/>'},
   {id:"estoque",label:"Estoque",icon:'<path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>'},
   {id:"inventario",label:"Inventário",icon:'<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/>'},
@@ -576,10 +575,10 @@ $("#theme").addEventListener("click",()=>{
 /* ---------------- VIEWS ---------------- */
 function route(){
   if(NAV.some(i=>i.id===current&&i.admin)&&SESSION.role!=="admin") current="dash"; // abas só do administrador
-  const titles={dash:"Painel",pdv:"Nova venda",vendas:"Vendas & Caixa",estoque:"Estoque",entradas:"Relatório de entradas",importar:"Importar nota / cupom",inventario:"Inventário",despesas:"Despesas",fech:"Fechamento do mês",comissao:"Comissão",saidas:"Condicional e costureira",folha:"Vendas para funcionários — desconto em folha",trocas:"Trocas e devoluções",credito:"Crédito de clientes",clientes:"Clientes e cashback",loja:"Loja virtual — site e pedidos",caixa:"Caixa — abertura e fechamento",conta:SESSION.role==="admin"?"Painel de controle — usuários":"Minha conta"};
+  const titles={dash:"Painel",pdv:"Nova venda",vendas:"Vendas & Caixa",estoque:"Estoque",entradas:"Relatório de entradas",importar:"Importar nota / cupom",inventario:"Inventário",despesas:"Despesas",fech:"Fechamento do mês",comissao:"Comissão",saidas:"Condicional e costureira",folha:"Vendas para funcionários — desconto em folha",trocas:"Trocas, devoluções e crédito de clientes",clientes:"Clientes e cashback",loja:"Loja virtual — site e pedidos",caixa:"Caixa — abertura e fechamento",conta:SESSION.role==="admin"?"Painel de controle — usuários":"Minha conta"};
   $("#pageTitle").textContent=titles[current];
   $("#topExtra").innerHTML="";
-  ({dash:viewDash,pdv:viewPDV,importar:viewImportar,vendas:viewVendas,estoque:viewEstoque,entradas:viewEntradas,inventario:viewInventario,despesas:viewDespesas,fech:viewFech,comissao:viewComissao,saidas:viewSaidas,folha:viewFolha,trocas:viewTrocas,credito:viewCredito,clientes:viewClientes,loja:viewLoja,caixa:viewCaixa,conta:viewConta}[current])();
+  ({dash:viewDash,pdv:viewPDV,importar:viewImportar,vendas:viewVendas,estoque:viewEstoque,entradas:viewEntradas,inventario:viewInventario,despesas:viewDespesas,fech:viewFech,comissao:viewComissao,saidas:viewSaidas,folha:viewFolha,trocas:viewTrocas,clientes:viewClientes,loja:viewLoja,caixa:viewCaixa,conta:viewConta}[current])();
 }
 
 let DASH_ANO=MES_ATUAL.slice(0,4), DASH_DIA="g";
@@ -2637,14 +2636,24 @@ let DEVOLUCOES=[];
 const MOTIVOS_DEV=["Troca de tamanho","Troca de modelo / cor","Defeito","Não gostou","Outro"];
 const valesAbertos=()=>DEVOLUCOES.filter(d=>d.destino==="vale"&&d.saldo>0.009);
 const horaAgora=()=>new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
-let DEVF="todas";
+let DEVF="todas", TRSUB="dev";
+// aba única: Devoluções | Crédito de clientes
+function trocasAbas(){
+  const n=valesAbertos().length;
+  return `<div class="sizes" id="tr_sub" style="margin-bottom:14px;font-size:14px">
+    <button type="button" data-s="dev" class="${TRSUB==="dev"?"on":""}">↩ Trocas / Devoluções</button>
+    <button type="button" data-s="cred" class="${TRSUB==="cred"?"on":""}">💳 Crédito de clientes${n?` (${n})`:""}</button></div>`;
+}
+function ligaTrocasAbas(){ $("#tr_sub")?.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;TRSUB=b.dataset.s;viewTrocas();}); }
 function viewTrocas(){
+  if(TRSUB==="cred") return viewCredito();
   const mes=hojeISO().slice(0,7), doMes=DEVOLUCOES.filter(d=>!d.manual&&String(d.data).startsWith(mes));
   const abertos=valesAbertos();
   const lista=(DEVF==="vales"?abertos:DEVOLUCOES).slice().sort((a,b)=>String(b.data).localeCompare(String(a.data))||b.id-a.id);
   const din=doMes.filter(d=>d.destino==="dinheiro");
   $("#view").innerHTML=`
   <div class="section">
+    ${trocasAbas()}
     <div class="tiles compact" style="margin-bottom:14px">
       <div class="tile"><div class="lbl">Devoluções no mês</div><div class="val tnum">${doMes.length}</div><div class="sub">${doMes.reduce((n,d)=>n+d.itens.reduce((m,i)=>m+i.qtd,0),0)} peça(s) · ${brl(doMes.reduce((s,d)=>s+d.valor,0))}</div></div>
       <div class="tile"><div class="lbl"><span class="dot" style="background:#0e8a8a"></span>Vales em aberto</div><div class="val tnum">${brl(abertos.reduce((s,d)=>s+d.saldo,0))}</div><div class="sub">${abertos.length} cliente(s) com crédito</div></div>
@@ -2669,6 +2678,7 @@ function viewTrocas(){
     </table></div></div></div>
     <div class="hint" style="margin-top:10px">A devolução aparece na aba Vendas, mas não diminui o faturamento. Na troca, o vale é usado como pagamento na Nova venda e só a diferença paga entra no dia.</div>
   </div>`;
+  ligaTrocasAbas();
   $("#dv_nova").addEventListener("click",()=>modalNovaDevolucao());
   $("#dv_f").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;DEVF=b.dataset.f;viewTrocas();});
   $("#view").querySelectorAll("[data-usar]").forEach(b=>b.addEventListener("click",()=>usarVale(+b.dataset.usar)));
@@ -2822,7 +2832,7 @@ function modalNovaDevolucao(venda){
         ...(venda?{venda:{id:venda.id,data:venda.dataISO,hora:venda.hora||""}}:{})};
       DEVOLUCOES.push(d); salvaCliente(dados.tel,dados.cliente); closeModal();
       if(trocar) return usarVale(d.id);
-      DEVF="todas"; if(current!=="credito") current="trocas"; renderNav(); route();
+      DEVF="todas"; current="trocas"; renderNav(); route();
       toast(destino==="vale"?`Vale ${d.cod} de ${brl(valor)} para ${cliente}.`:`Devolução de ${brl(valor)} em dinheiro registrada.`);
     };
     if(destino==="dinheiro") return guardAdmin(fazer,`Devolver ${brl(valor)} em dinheiro para ${esc(cliente)}. Confirme com a senha do administrador.`);
@@ -2861,6 +2871,7 @@ function viewCredito(){
   const geradoMes=DEVOLUCOES.filter(d=>d.destino==="vale"&&String(d.data).startsWith(mes)).reduce((s,d)=>s+d.valor,0);
   $("#view").innerHTML=`
   <div class="section">
+    ${trocasAbas()}
     <div class="tiles compact" style="margin-bottom:14px">
       <div class="tile"><div class="lbl"><span class="dot" style="background:#0e8a8a"></span>Crédito em aberto</div><div class="val tnum">${brl(abertos.reduce((s,c)=>s+c.saldo,0))}</div><div class="sub">${abertos.length} cliente(s) com crédito</div></div>
       <div class="tile"><div class="lbl">Crédito gerado no mês</div><div class="val tnum">${brl(geradoMes)}</div><div class="sub">devoluções e lançamentos</div></div>
@@ -2887,6 +2898,7 @@ function viewCredito(){
     </table></div></div></div>
     <div class="hint" style="margin-top:10px">O crédito é usado na <b>Nova venda</b>, no campo “Vale-troca”: abate do total e só a diferença paga entra no faturamento. <b>Lançar crédito</b> é para quando não dá para bipar as peças (ex.: devolução feita antes do sistema) e pede a senha do administrador. Clique no cliente para ver o extrato.</div>
   </div>`;
+  ligaTrocasAbas();
   $("#cr_novo").addEventListener("click",()=>modalLancarCredito());
   $("#cr_dev").addEventListener("click",()=>modalNovaDevolucao());
   $("#cr_q").addEventListener("input",e=>{ CRF.q=e.target.value; const p=e.target.selectionStart; viewCredito(); const i=$("#cr_q"); i.focus(); i.setSelectionRange(p,p); });
@@ -2954,7 +2966,7 @@ function modalLancarCredito(c){
       const d={id,cod:"VT-"+String(id).padStart(4,"0"),data,hora:horaAgora(),user:SESSION.name,cliente,contato:telFmt(tel),tel,
         motivo:"Crédito lançado",obs,destino:"vale",estoque:false,itens:[],valor,saldo:valor,manual:true};
       DEVOLUCOES.push(d); salvaCliente(tel,cliente); closeModal();
-      if(current!=="credito"){ current="credito"; renderNav(); } CRF.q=""; route();
+      TRSUB="cred"; if(current!=="trocas"){ current="trocas"; renderNav(); } CRF.q=""; route();
       toast(`Crédito ${d.cod} de ${brl(valor)} para ${cliente}.`);
     },`Lançar ${brl(valor)} de crédito para ${esc(cliente)}. Confirme com a senha do administrador.`);
   });
