@@ -2199,7 +2199,7 @@ function viewPDV(){
   // "change" também: o preenchimento automático do navegador às vezes não avisa o "input"
   $("#v_tel").addEventListener("input",achaCli); $("#v_tel").addEventListener("change",achaCli);
   $("#v_tel").addEventListener("blur",()=>{ const t=telV(); if(telOk(t)) $("#v_tel").value=telFmt(t); });
-  sugereTel($("#v_tel"));
+  sugereTel($("#v_tel")); sugereCli($("#v_cli"),"nome",$("#v_tel"));
   $("#v_pay").addEventListener("change",draw);
   $("#v_splitbtn").addEventListener("click",()=>{ const p=$("#v_pay").value===PAG_FOLHA?"Pix":$("#v_pay").value;
     split=[{pay:p,valor:0},{pay:PAGS_SPLIT.find(x=>x!==p)||"Dinheiro",valor:0}]; drawSplit(); $("#v_split [data-sv]")?.focus(); });
@@ -3252,7 +3252,7 @@ const clienteAchado=tel=>{ const c=clienteDe(tel); if(c) return c;
 // digitou o telefone: se o cliente já tem cadastro (ou já comprou), puxa o nome e avisa embaixo do campo.
 // Só preenche o nome se estiver vazio ou se foi o próprio sistema que preencheu (não apaga o que a pessoa digitou).
 function ligaTelNome(tSel,nSel,cond){
-  const t=$(tSel), n=$(nSel); if(!t||!n) return; let auto=""; sugereTel(t);
+  const t=$(tSel), n=$(nSel); if(!t||!n) return; let auto=""; sugereCli(t,"tel",null,cond); sugereCli(n,"nome",t,cond);
   const fld=t.closest(".field")||t.parentNode;
   const aviso=c=>{ let h=fld.querySelector("[data-telhint]");
     if(!c){ if(h) h.remove(); return; }
@@ -3331,24 +3331,41 @@ function telIndice(){
   (typeof PARCERIAS!=="undefined"?PARCERIAS:[]).forEach(p=>add(p.tel,p.parceiro));
   return [...m.values()];
 }
-// enquanto digita o telefone, mostra os clientes cujo número bate; clique / Enter escolhe
-function sugereTel(inp){
-  if(!inp||inp.dataset.sug) return; inp.dataset.sug="1"; inp.setAttribute("autocomplete","off");
+// enquanto digita, mostra os clientes que batem; clique / Enter escolhe.
+// modo "tel": pelo número (completa o telefone). modo "nome": pelo nome (preenche o nome e o telefone em telInp).
+function sugereTel(inp){ sugereCli(inp,"tel"); }
+function sugereCli(inp,modo,telInp,cond){
+  const flag="sug"+modo; if(!inp||inp.dataset[flag]) return; inp.dataset[flag]="1"; inp.setAttribute("autocomplete","off");
   const host=inp.parentNode; if(getComputedStyle(host).position==="static") host.style.position="relative";
   const box=document.createElement("div"); box.className="telsug"; box.hidden=true; host.appendChild(box);
   let itens=[], sel=-1, idx=null, pula=false;
   const fecha=()=>{ box.hidden=true; itens=[]; sel=-1; };
-  const draw=()=>{ box.innerHTML=itens.map((x,k)=>`<div class="telsug-i${k===sel?" on":""}" data-k="${k}"><b class="tnum">${esc(telFmt(x.tel))}</b><span>${esc(x.nome||"sem nome")}</span></div>`).join(""); box.hidden=!itens.length; };
-  const escolhe=x=>{ fecha(); pula=true; inp.value=telFmt(x.tel); inp.dispatchEvent(new Event("input",{bubbles:true})); inp.dispatchEvent(new Event("change",{bubbles:true})); pula=false; };
+  const draw=()=>{ box.innerHTML=itens.map((x,k)=>modo==="tel"
+      ?`<div class="telsug-i${k===sel?" on":""}" data-k="${k}"><b class="tnum">${esc(telFmt(x.tel))}</b><span>${esc(x.nome||"sem nome")}</span></div>`
+      :`<div class="telsug-i${k===sel?" on":""}" data-k="${k}"><b>${esc(x.nome)}</b><span class="tnum">${esc(telFmt(x.tel))}</span></div>`).join(""); box.hidden=!itens.length; };
+  const dispara=el=>{ el.dispatchEvent(new Event("input",{bubbles:true})); el.dispatchEvent(new Event("change",{bubbles:true})); };
+  const escolhe=x=>{ fecha(); pula=true;
+    if(modo==="tel"){ inp.value=telFmt(x.tel); dispara(inp); }
+    else { inp.value=x.nome; dispara(inp); const t=telInp&&(typeof telInp==="string"?$(telInp):telInp); if(t){ t.value=telFmt(x.tel); dispara(t); t.dispatchEvent(new Event("blur")); } }
+    pula=false; };
   inp.addEventListener("focus",()=>{ idx=null; });
   inp.addEventListener("input",()=>{
     if(pula) return;
-    const d=telNum(inp.value); if(d.length<3) return fecha();
+    if(cond&&!cond()) return fecha();
     idx=idx||telIndice();
-    const sem9=t=>t.length===11?t.slice(0,2)+t.slice(3):t;
-    itens=idx.map(x=>{ const t=x.tel, p=t.startsWith(d)||sem9(t).startsWith(d)?0:t.includes(d)||sem9(t).includes(d)?1:-1; return {x,p}; })
-      .filter(o=>o.p>=0).sort((a,b)=>a.p-b.p||String(a.x.nome).localeCompare(String(b.x.nome),"pt-BR")).slice(0,6).map(o=>o.x);
-    if(itens.length===1&&telOk(d)&&telEq(itens[0].tel,d)) return fecha(); // já está completo
+    if(modo==="tel"){
+      const d=telNum(inp.value); if(d.length<3) return fecha();
+      const sem9=t=>t.length===11?t.slice(0,2)+t.slice(3):t;
+      itens=idx.map(x=>{ const t=x.tel, p=t.startsWith(d)||sem9(t).startsWith(d)?0:t.includes(d)||sem9(t).includes(d)?1:-1; return {x,p}; })
+        .filter(o=>o.p>=0).sort((a,b)=>a.p-b.p||String(a.x.nome).localeCompare(String(b.x.nome),"pt-BR")).slice(0,6).map(o=>o.x);
+      if(itens.length===1&&telOk(d)&&telEq(itens[0].tel,d)) return fecha(); // já está completo
+    } else {
+      const q=semAcento(inp.value).toLowerCase().replace(/\s+/g," ").trim(); if(q.length<2) return fecha();
+      itens=idx.filter(x=>x.nome).map(x=>{ const n=semAcento(x.nome).toLowerCase(); const p=n.startsWith(q)?0:(" "+n).includes(" "+q)?1:n.includes(q)?2:-1; return {x,p}; })
+        .filter(o=>o.p>=0).sort((a,b)=>a.p-b.p||String(a.x.nome).localeCompare(String(b.x.nome),"pt-BR")).slice(0,6).map(o=>o.x);
+      const t=telInp&&(typeof telInp==="string"?$(telInp):telInp);
+      if(itens.length===1&&semAcento(itens[0].nome).toLowerCase()===q&&t&&telEq(telNum(t.value),itens[0].tel)) return fecha(); // já escolhido
+    }
     sel=-1; draw(); });
   inp.addEventListener("keydown",e=>{
     if(box.hidden) return;
@@ -3358,6 +3375,7 @@ function sugereTel(inp){
   box.addEventListener("mousedown",e=>{ e.preventDefault(); const it=e.target.closest("[data-k]"); if(it) escolhe(itens[+it.dataset.k]); });
   inp.addEventListener("blur",()=>setTimeout(fecha,120));
 }
+
 // mensagem de agradecimento depois da venda (texto editável em Clientes; {cashback} vira a frase do saldo)
 const MSG_OBRIGADO_PADRAO="Olá, {nome}! 😊\nMuito obrigado pela sua compra na COLAB Clothing! 🖤\n{cashback}\nQualquer dúvida, é só chamar por aqui.";
 function msgAgradecimento(v){
