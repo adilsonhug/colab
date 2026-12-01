@@ -1,4 +1,9 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}.telsug{position:absolute;left:0;right:0;top:100%;z-index:60;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);max-height:250px;overflow:auto}
+.telsug-i{padding:8px 11px;cursor:pointer;font-size:13px;display:flex;gap:10px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
+.telsug-i:last-child{border-bottom:0}
+.telsug-i span{color:var(--muted);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.telsug-i.on,.telsug-i:hover{background:var(--surface-2)}
+</style></head><body>
 <title>COLAB Gestão</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700&display=swap" rel="stylesheet">
@@ -563,6 +568,7 @@ function startApp(){
   $("#login").hidden=true; $("#app").hidden=false;
   $("#uName").textContent=SESSION.name; $("#uRole").textContent=SESSION.desc;
   $("#uAv").textContent=SESSION.name[0].toUpperCase();
+  try{ unirClientes(); }catch(e){ console.warn("unirClientes",e); }
   renderNav(); route();
 }
 $("#logout").addEventListener("click",async()=>{ try{ await window.DB?.sair(); }catch(e){} location.reload(); });
@@ -2193,6 +2199,7 @@ function viewPDV(){
   // "change" também: o preenchimento automático do navegador às vezes não avisa o "input"
   $("#v_tel").addEventListener("input",achaCli); $("#v_tel").addEventListener("change",achaCli);
   $("#v_tel").addEventListener("blur",()=>{ const t=telV(); if(telOk(t)) $("#v_tel").value=telFmt(t); });
+  sugereTel($("#v_tel"));
   $("#v_pay").addEventListener("change",draw);
   $("#v_splitbtn").addEventListener("click",()=>{ const p=$("#v_pay").value===PAG_FOLHA?"Pix":$("#v_pay").value;
     split=[{pay:p,valor:0},{pay:PAGS_SPLIT.find(x=>x!==p)||"Dinheiro",valor:0}]; drawSplit(); $("#v_split [data-sv]")?.focus(); });
@@ -3245,7 +3252,7 @@ const clienteAchado=tel=>{ const c=clienteDe(tel); if(c) return c;
 // digitou o telefone: se o cliente já tem cadastro (ou já comprou), puxa o nome e avisa embaixo do campo.
 // Só preenche o nome se estiver vazio ou se foi o próprio sistema que preencheu (não apaga o que a pessoa digitou).
 function ligaTelNome(tSel,nSel,cond){
-  const t=$(tSel), n=$(nSel); if(!t||!n) return; let auto="";
+  const t=$(tSel), n=$(nSel); if(!t||!n) return; let auto=""; sugereTel(t);
   const fld=t.closest(".field")||t.parentNode;
   const aviso=c=>{ let h=fld.querySelector("[data-telhint]");
     if(!c){ if(h) h.remove(); return; }
@@ -3268,8 +3275,88 @@ function salvaCliente(tel,nome,promo){
   if(!telOk(tel)) return null;
   let c=clienteDe(tel);
   if(!c){ c={tel,nome:nome||"",promo:!!promo,desde:hojeISO()}; CLIENTES.push(c); }
-  else { if(nome&&nome!==c.nome) c.nome=nome; if(promo) c.promo=true; }
+  else { if(nome&&nome!==c.nome&&!c.nomeFixo) c.nome=melhorNome(c.nome,nome); if(promo) c.promo=true; }
   return c;
+}
+// entre dois nomes da mesma pessoa, fica o mais completo ("Adilson" × "Adilson Barbosa" → "Adilson Barbosa")
+function melhorNome(a,b){
+  a=String(a||"").replace(/\s+/g," ").trim(); b=String(b||"").replace(/\s+/g," ").trim();
+  if(!a) return b; if(!b) return a;
+  const pa=a.split(" ").length, pb=b.split(" ").length;
+  return pb>pa||(pb===pa&&b.length>a.length)?b:a;
+}
+// mesmo telefone escrito diferente (com/sem 9, com/sem 55) = mesma chave
+const telChave=t=>{ t=telNum(t); return t.length>=10?t.slice(0,2)+t.slice(-8):t; };
+// une os clientes com o mesmo telefone: um cadastro só, com o nome mais completo, e acerta o telefone/nome
+// nas vendas, devoluções, cashback e parcerias. Nome corrigido à mão no cadastro (nomeFixo) não é trocado.
+function unirClientes(){
+  const g=new Map(), grp=t=>{ const k=telChave(t); if(!g.has(k)) g.set(k,{tels:new Map(),nomes:[],cad:[]}); return g.get(k); };
+  const conta=(t,n)=>{ t=telNum(t); if(!telOk(t)) return; const x=grp(t); x.tels.set(t,(x.tels.get(t)||0)+1); if(n) x.nomes.push(n); };
+  CLIENTES.forEach(c=>{ conta(c.tel,c.nome); if(telOk(telNum(c.tel))) grp(c.tel).cad.push(c); });
+  VENDAS.forEach(v=>v.cli&&conta(v.cli.tel,v.cli.nome));
+  DEVOLUCOES.forEach(d=>conta(d.tel,d.cliente));
+  CASHBACKS.forEach(c=>conta(c.tel,""));
+  (typeof PARCERIAS!=="undefined"?PARCERIAS:[]).forEach(p=>conta(p.tel,p.parceiro));
+  let unidos=0, mud=0;
+  g.forEach(x=>{
+    const tels=[...x.tels.entries()].sort((a,b)=>b[0].length-a[0].length||b[1]-a[1]), tel=tels[0][0];
+    const fixo=x.cad.find(c=>c.nomeFixo);
+    const nome=fixo?fixo.nome:x.nomes.reduce((m,n)=>melhorNome(m,n),"");
+    if(tels.length<2&&x.cad.length<2&&new Set(x.nomes.map(n=>String(n).trim()).filter(Boolean)).size<2) return;
+    // um cadastro só
+    if(x.cad.length){
+      const c=fixo||x.cad[0];
+      x.cad.forEach(o=>{ if(o===c) return; if(o.promo) c.promo=true; if(o.desde&&(!c.desde||o.desde<c.desde)) c.desde=o.desde; });
+      if(x.cad.length>1){ unidos+=x.cad.length-1; CLIENTES=CLIENTES.filter(o=>o===c||!x.cad.includes(o)); }
+      if(c.tel!==tel||(nome&&c.nome!==nome)){ c.tel=tel; if(nome) c.nome=nome; mud++; }
+    }
+    const k=telChave(tel), eq=t=>telOk(telNum(t))&&telChave(t)===k;
+    VENDAS.forEach(v=>{ if(v.cli&&eq(v.cli.tel)&&(v.cli.tel!==tel||(nome&&v.cli.nome!==nome))){ v.cli.tel=tel; if(nome) v.cli.nome=nome; mud++; } });
+    DEVOLUCOES.forEach(d=>{ if(eq(d.tel)&&(d.tel!==tel||(nome&&d.cliente!==nome))){ d.tel=tel; d.contato=telFmt(tel); if(nome) d.cliente=nome; mud++; } });
+    CASHBACKS.forEach(c=>{ if(eq(c.tel)&&c.tel!==tel){ c.tel=tel; mud++; } });
+    (typeof PARCERIAS!=="undefined"?PARCERIAS:[]).forEach(p=>{ if(eq(p.tel)&&p.tel!==tel){ p.tel=tel; mud++; } });
+  });
+  return {unidos,mud};
+}
+// todos os telefones conhecidos (cadastro, vendas, devoluções, parcerias), um por pessoa, com o nome
+function telIndice(){
+  const m=new Map();
+  const add=(t,n,cad)=>{ t=telNum(t); if(!telOk(t)) return; const k=telChave(t), x=m.get(k);
+    if(!x){ m.set(k,{tel:t,nome:String(n||"").trim(),cad:!!cad}); return; }
+    if(t.length>x.tel.length) x.tel=t;
+    if(cad){ if(n){ x.nome=String(n).trim(); x.cad=true; } } else if(!x.cad) x.nome=melhorNome(x.nome,n); };
+  CLIENTES.forEach(c=>add(c.tel,c.nome,true));
+  VENDAS.forEach(v=>v.cli&&add(v.cli.tel,v.cli.nome));
+  DEVOLUCOES.forEach(d=>add(d.tel,d.cliente));
+  (typeof PARCERIAS!=="undefined"?PARCERIAS:[]).forEach(p=>add(p.tel,p.parceiro));
+  return [...m.values()];
+}
+// enquanto digita o telefone, mostra os clientes cujo número bate; clique / Enter escolhe
+function sugereTel(inp){
+  if(!inp||inp.dataset.sug) return; inp.dataset.sug="1"; inp.setAttribute("autocomplete","off");
+  const host=inp.parentNode; if(getComputedStyle(host).position==="static") host.style.position="relative";
+  const box=document.createElement("div"); box.className="telsug"; box.hidden=true; host.appendChild(box);
+  let itens=[], sel=-1, idx=null, pula=false;
+  const fecha=()=>{ box.hidden=true; itens=[]; sel=-1; };
+  const draw=()=>{ box.innerHTML=itens.map((x,k)=>`<div class="telsug-i${k===sel?" on":""}" data-k="${k}"><b class="tnum">${esc(telFmt(x.tel))}</b><span>${esc(x.nome||"sem nome")}</span></div>`).join(""); box.hidden=!itens.length; };
+  const escolhe=x=>{ fecha(); pula=true; inp.value=telFmt(x.tel); inp.dispatchEvent(new Event("input",{bubbles:true})); inp.dispatchEvent(new Event("change",{bubbles:true})); pula=false; };
+  inp.addEventListener("focus",()=>{ idx=null; });
+  inp.addEventListener("input",()=>{
+    if(pula) return;
+    const d=telNum(inp.value); if(d.length<3) return fecha();
+    idx=idx||telIndice();
+    const sem9=t=>t.length===11?t.slice(0,2)+t.slice(3):t;
+    itens=idx.map(x=>{ const t=x.tel, p=t.startsWith(d)||sem9(t).startsWith(d)?0:t.includes(d)||sem9(t).includes(d)?1:-1; return {x,p}; })
+      .filter(o=>o.p>=0).sort((a,b)=>a.p-b.p||String(a.x.nome).localeCompare(String(b.x.nome),"pt-BR")).slice(0,6).map(o=>o.x);
+    if(itens.length===1&&telOk(d)&&telEq(itens[0].tel,d)) return fecha(); // já está completo
+    sel=-1; draw(); });
+  inp.addEventListener("keydown",e=>{
+    if(box.hidden) return;
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){ e.preventDefault(); sel=(sel+(e.key==="ArrowDown"?1:-1)+itens.length)%itens.length; draw(); }
+    else if(e.key==="Enter"&&(sel>=0||itens.length===1)){ e.preventDefault(); e.stopPropagation(); escolhe(itens[Math.max(0,sel)]); }
+    else if(e.key==="Escape"){ e.stopPropagation(); fecha(); } });
+  box.addEventListener("mousedown",e=>{ e.preventDefault(); const it=e.target.closest("[data-k]"); if(it) escolhe(itens[+it.dataset.k]); });
+  inp.addEventListener("blur",()=>setTimeout(fecha,120));
 }
 // mensagem de agradecimento depois da venda (texto editável em Clientes; {cashback} vira a frase do saldo)
 const MSG_OBRIGADO_PADRAO="Olá, {nome}! 😊\nMuito obrigado pela sua compra na COLAB Clothing! 🖤\n{cashback}\nQualquer dúvida, é só chamar por aqui.";
@@ -3312,6 +3399,7 @@ function clientesLista(){
       vence7:disp.filter(x=>x.validade<=somaDiasISO(hoje,7)).reduce((s,x)=>s+x.saldo,0)}; });
 }
 function viewClientes(){
+  const un=unirClientes(); if(un.unidos) setTimeout(()=>toast(`${un.unidos} cadastro(s) com telefone repetido foram unidos (ficou o nome mais completo).`),50);
   const isAdmin=ADM(), todos=clientesLista(), q=CLF.q.trim();
   const lista=todos.filter(x=>(!q||busca([x.c.nome,x.c.tel,telFmt(x.c.tel)],q))&&(!CLF.promo||x.c.promo)&&(!CLF.cb||x.saldo>0)&&(!CLF.v7||x.vence7>0))
     .sort((a,b)=>(CLF.v7?(a.vence||"").localeCompare(b.vence||""):0)||(b.ult||"").localeCompare(a.ult||"")||String(a.c.nome).localeCompare(String(b.c.nome),"pt-BR"));
@@ -3408,7 +3496,7 @@ function modalCliente(tel){
     const t=c?c.tel:telNum($("#cm_tel").value);
     if(!telOk(t)) return $("#cm_err").textContent="Informe o telefone com DDD.";
     if(!c&&clienteDe(t)) return $("#cm_err").textContent="Já existe cliente com esse telefone.";
-    const x=salvaCliente(t,$("#cm_nome").value.trim(),false); x.nome=$("#cm_nome").value.trim(); x.promo=$("#cm_promo").checked;
+    const x=salvaCliente(t,$("#cm_nome").value.trim(),false); if(x.nome!==$("#cm_nome").value.trim()||c) x.nomeFixo=true; x.nome=$("#cm_nome").value.trim(); x.promo=$("#cm_promo").checked;
     closeModal(); viewClientes(); toast("Cliente salvo.");
   });
 }
