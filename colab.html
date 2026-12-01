@@ -2698,7 +2698,10 @@ function modalParcPagamento(x){
       <div class="field"><label>Valor <span class="req">*</span></label><input class="inp" id="pp_val" inputmode="decimal" placeholder="0,00" value="${sd>0.009?sd.toFixed(2).replace(".",","):""}"></div>
       <div class="field"><label>Como saiu</label><select class="inp" id="pp_pay">${PAYS_PARC.map(p=>`<option>${p}</option>`).join("")}</select></div></div>
       <div class="hint">Entra nas Despesas como “Parceria / permuta”.</div></div>
-    <div class="field"><label>Observação</label><input class="inp" id="pp_obs" maxlength="150" placeholder="Ex.: pagamento de dezembro"></div>
+    <div class="g g2">
+      <div class="field"><label>Data do pagamento</label><input class="inp" id="pp_data" type="date" value="${hojeISO()}" max="${hojeISO()}"></div>
+      <div class="field"><label>Observação</label><input class="inp" id="pp_obs" maxlength="150" placeholder="Ex.: pagamento de dezembro"></div>
+    </div>
     <div class="hint" id="pp_res"></div>
     <div class="err" id="pp_err"></div>
     <div class="row"><button class="btn ghost" data-close>Fechar</button><button class="btn" id="pp_ok">🔒 Registrar pagamento</button></div>`,"wide");
@@ -2715,22 +2718,25 @@ function modalParcPagamento(x){
       parcDesfazPag(x,p); closeModal(); viewParcerias(); toast("Pagamento desfeito."); },
       `Desfazer o pagamento de ${brl(p.valor)} para ${esc(x.parceiro)}. Confirme com a senha do administrador.`); }));
   $("#pp_ok").addEventListener("click",()=>{
-    const err=t=>$("#pp_err").textContent=t, obs=$("#pp_obs").value.trim();
+    const err=t=>$("#pp_err").textContent=t, obs=$("#pp_obs").value.trim(), dt=$("#pp_data").value||hojeISO();
+    if(dt>hojeISO()) return err("A data não pode ser no futuro.");
     if(modo==="pecas"){
       if(!pk.itens.length) return err("Bipe as peças do pagamento.");
       const e=pk.valida(); if(e) return err(e);
       guardAdmin(()=>{ const r=pk.baixa(x.parceiro);
-        (x.pags=x.pags||[]).push({id:Date.now(),tipo:"pecas",data:hojeISO(),user:SESSION.name,...r,...(obs?{obs}:{})});
-        closeModal(); viewParcerias(); toast(`Pagamento de ${brl(r.valor)} em peças para ${x.parceiro}.`); },
+        (x.pags=x.pags||[]).push({id:Date.now(),tipo:"pecas",data:dt,user:SESSION.name,...r,...(obs?{obs}:{})});
+        x.pags.sort((a,b)=>String(a.data).localeCompare(String(b.data)));
+        closeModal(); viewParcerias(); toast(`Pagamento de ${brl(r.valor)} em peças para ${x.parceiro}${dt!==hojeISO()?` (data ${fmtDate(dt)})`:""}.`); },
         `Pagar ${brl(pk.total())} em peças para ${esc(x.parceiro)} (saem do estoque sem venda). Confirme com a senha do administrador.`);
     } else {
       const v=brlIn($("#pp_val").value), pay=$("#pp_pay").value; if(!v) return err("Informe o valor.");
-      let cx=null; if(pay==="Dinheiro do caixa"){ cx=caixaAberto(); if(!cx) return err("Para tirar do caixa, o caixa tem que estar aberto."); }
+      let cx=null; if(pay==="Dinheiro do caixa"){ if(dt!==hojeISO()) return err("“Dinheiro do caixa” só com a data de hoje (sai da gaveta do caixa aberto). Para outro dia, escolha Dinheiro ou Pix."); cx=caixaAberto(); if(!cx) return err("Para tirar do caixa, o caixa tem que estar aberto."); }
       guardAdmin(()=>{
-        const d={id:DESPESAS.reduce((m,y)=>Math.max(m,+y.id||0),0)+1,data:hojeISO(),forn:"Parceria / permuta",desc:`${x.parceiro}${obs?" — "+obs:""}`,pay,valor:v,parc:x.id,
+        const d={id:DESPESAS.reduce((m,y)=>Math.max(m,+y.id||0),0)+1,data:dt,forn:"Parceria / permuta",desc:`${x.parceiro}${obs?" — "+obs:""}`,pay,valor:v,parc:x.id,
           ...(cx?{cx:cx.id,hora:horaAgora(),user:SESSION.name}:{})};
         DESPESAS.unshift(d);
-        (x.pags=x.pags||[]).push({id:Date.now(),tipo:"dinheiro",data:hojeISO(),user:SESSION.name,valor:v,pay,desp:d.id,...(obs?{obs}:{})});
+        (x.pags=x.pags||[]).push({id:Date.now(),tipo:"dinheiro",data:dt,user:SESSION.name,valor:v,pay,desp:d.id,...(obs?{obs}:{})});
+        x.pags.sort((a,b)=>String(a.data).localeCompare(String(b.data)));
         closeModal(); viewParcerias(); toast(`Pagamento de ${brl(v)} em dinheiro para ${x.parceiro} (lançado nas despesas).`); },
         `Pagar ${brl(v)} (${esc(pay)}) para ${esc(x.parceiro)}. Confirme com a senha do administrador.`);
     }
@@ -2797,6 +2803,7 @@ function modalNovaParceria(){
       <div class="field"><label>Tipo <span class="req">*</span></label><select class="inp" id="pn_tipo">${TIPOS_PARC.map(t=>`<option>${t}</option>`).join("")}</select></div>
       <div class="field"><label>Prazo da contrapartida</label><input class="inp" id="pn_prazo" type="date" value="${somaDiasISO(hojeISO(),7)}"></div>
     </div>
+    <div class="field"><label>Data do acordo / entrega</label><input class="inp" id="pn_data" type="date" value="${hojeISO()}" max="${hojeISO()}"></div>
     <div class="g g2">
       <div class="field"><label>Telefone</label><input class="inp" id="pn_tel" placeholder="(49) 9…" inputmode="tel"></div>
       <div class="field"><label>Parceiro <span class="req">*</span></label><input class="inp" id="pn_nome" placeholder="Nome da pessoa ou empresa"></div>
@@ -2824,10 +2831,11 @@ function modalNovaParceria(){
     if(!contra){ $("#pn_contra").focus(); return err("Informe o que a loja recebe em troca."); }
     if(!pk.itens.length&&!vc) return err("Informe o valor negociado ou bipe as peças entregues.");
     const e=pk.valida(); if(e) return err(e);
+    const dt=$("#pn_data").value||hojeISO(); if(dt>hojeISO()) return err("A data não pode ser no futuro.");
     const dados={tipo:$("#pn_tipo").value,parceiro,tel:telOk(tel)?tel:"",insta:$("#pn_insta").value.trim(),contra,valorContra:vc,prazo:$("#pn_prazo").value||"",obs:$("#pn_obs").value.trim()};
     guardAdmin(()=>{
       const r=pk.baixa(parceiro);
-      const x={id:PARCERIAS.reduce((m,y)=>Math.max(m,y.id),0)+1,data:hojeISO(),hora:horaAgora(),user:SESSION.name,...dados,status:"pend",...r,pags:[]};
+      const x={id:PARCERIAS.reduce((m,y)=>Math.max(m,y.id),0)+1,data:dt,hora:horaAgora(),user:SESSION.name,...dados,status:"pend",...r,pags:[]};
       PARCERIAS.push(x); if(x.tel) salvaCliente(x.tel,x.parceiro);
       closeModal(); PARF.sit="pend"; current="parcerias"; renderNav(); route();
       toast(`Parceria com ${parceiro} registrada${r.itens.length?`: ${parcPecas(x)} peça(s) baixadas do estoque`:""}.`);
