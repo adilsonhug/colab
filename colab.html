@@ -548,6 +548,7 @@ const NAV=[
   {id:"folha",label:"Desconto em folha",admin:true,icon:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M15 16l2 2 3-4"/>'},
   {id:"loja",label:"Loja virtual",admin:true,icon:'<path d="M3 9l1.5-5h15L21 9M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM5 13v8h14v-8M10 21v-5h4v5"/>'},
   {id:"saidas",label:"Condicional / Ajuste",icon:'<path d="M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7"/>'},
+  {id:"parcerias",label:"Parcerias / Permuta",icon:'<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3M3 4h8"/>'},
   {id:"comissao",label:"Comissão",icon:'<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'},
   {id:"conta",label:"Usuários",labelFunc:"Minha conta",icon:'<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M19 8v6M16 11h6"/>'},
 ];
@@ -575,10 +576,10 @@ $("#theme").addEventListener("click",()=>{
 /* ---------------- VIEWS ---------------- */
 function route(){
   if(NAV.some(i=>i.id===current&&i.admin)&&SESSION.role!=="admin") current="dash"; // abas só do administrador
-  const titles={dash:"Painel",pdv:"Nova venda",vendas:"Vendas & Caixa",estoque:"Estoque",entradas:"Relatório de entradas",importar:"Importar nota / cupom",inventario:"Inventário",despesas:"Despesas",fech:"Fechamento do mês",comissao:"Comissão",saidas:"Condicional e costureira",folha:"Vendas para funcionários — desconto em folha",trocas:"Trocas, devoluções e crédito de clientes",clientes:"Clientes e cashback",loja:"Loja virtual — site e pedidos",caixa:"Caixa — abertura e fechamento",conta:SESSION.role==="admin"?"Painel de controle — usuários":"Minha conta"};
+  const titles={dash:"Painel",pdv:"Nova venda",vendas:"Vendas & Caixa",estoque:"Estoque",entradas:"Relatório de entradas",importar:"Importar nota / cupom",inventario:"Inventário",despesas:"Despesas",fech:"Fechamento do mês",comissao:"Comissão",saidas:"Condicional e costureira",folha:"Vendas para funcionários — desconto em folha",trocas:"Trocas, devoluções e crédito de clientes",parcerias:"Parcerias e permutas",clientes:"Clientes e cashback",loja:"Loja virtual — site e pedidos",caixa:"Caixa — abertura e fechamento",conta:SESSION.role==="admin"?"Painel de controle — usuários":"Minha conta"};
   $("#pageTitle").textContent=titles[current];
   $("#topExtra").innerHTML="";
-  ({dash:viewDash,pdv:viewPDV,importar:viewImportar,vendas:viewVendas,estoque:viewEstoque,entradas:viewEntradas,inventario:viewInventario,despesas:viewDespesas,fech:viewFech,comissao:viewComissao,saidas:viewSaidas,folha:viewFolha,trocas:viewTrocas,clientes:viewClientes,loja:viewLoja,caixa:viewCaixa,conta:viewConta}[current])();
+  ({dash:viewDash,pdv:viewPDV,importar:viewImportar,vendas:viewVendas,estoque:viewEstoque,entradas:viewEntradas,inventario:viewInventario,despesas:viewDespesas,fech:viewFech,comissao:viewComissao,saidas:viewSaidas,folha:viewFolha,trocas:viewTrocas,parcerias:viewParcerias,clientes:viewClientes,loja:viewLoja,caixa:viewCaixa,conta:viewConta}[current])();
 }
 
 let DASH_ANO=MES_ATUAL.slice(0,4), DASH_DIA="g";
@@ -2519,6 +2520,163 @@ function modalVale(v){
       DESPESAS.unshift(d); closeModal(); viewFolha();
       toast(v?`Convertido: ${brl(d.valor)} de ${func} agora é vale (despesa), não venda.`:`Vale de ${brl(d.valor)} para ${func} lançado nas despesas.`);
     },`${v?"Converter em vale":"Lançar vale"} de ${brl(val)} para ${esc(func)}. Confirme com a senha do administrador.`);
+  });
+}
+
+/* ---------------- PARCERIAS / PERMUTA ----------------
+   Peças entregues sem venda: parceria (influenciador, divulgação) ou permuta (troca por produto/serviço).
+   As peças saem do estoque (fica registrado nos ajustes), não entram no faturamento. A loja acompanha
+   a contrapartida combinada (post, serviço, produto) até receber. Registrar e excluir pedem a senha do administrador. */
+let PARCERIAS=[], PARF={sit:"pend",q:""};
+const TIPOS_PARC=["Parceria (divulgação)","Permuta"];
+const parcPecas=x=>x.itens.reduce((n,i)=>n+i.qtd,0);
+const parcAtrasada=x=>x.status!=="ok"&&x.prazo&&x.prazo<hojeISO();
+function viewParcerias(){
+  const mes=hojeISO().slice(0,7), doMes=PARCERIAS.filter(x=>String(x.data).startsWith(mes));
+  const pend=PARCERIAS.filter(x=>x.status!=="ok");
+  const q=semAcento(PARF.q).toLowerCase().trim();
+  const lista=PARCERIAS.filter(x=>(PARF.sit==="todas"||(PARF.sit==="pend"?x.status!=="ok":x.status==="ok"))
+    &&(!q||semAcento([x.parceiro,x.insta,x.contra,x.tel,...x.itens.map(i=>i.nome)].join(" ")).toLowerCase().includes(q)))
+    .sort((a,b)=>String(b.data).localeCompare(String(a.data))||b.id-a.id);
+  $("#view").innerHTML=`
+  <div class="section">
+    <div class="tiles compact" style="margin-bottom:14px">
+      <div class="tile"><div class="lbl"><span class="dot" style="background:#7a4cc2"></span>Entregue no mês</div><div class="val tnum">${brl(doMes.reduce((t,x)=>t+x.valor,0))}</div><div class="sub">${doMes.reduce((n,x)=>n+parcPecas(x),0)} peça(s) · ${doMes.length} parceria(s)${ADM()?` · custo ${brl(doMes.reduce((t,x)=>t+(x.custo||0),0))}`:""}</div></div>
+      <div class="tile"><div class="lbl"><span class="dot" style="background:var(--warn)"></span>Aguardando contrapartida</div><div class="val tnum">${pend.length}</div><div class="sub">${pend.filter(parcAtrasada).length?`<b style="color:var(--crit)">${pend.filter(parcAtrasada).length} atrasada(s)</b>`:"nenhuma atrasada"}</div></div>
+      <div class="tile"><div class="lbl">Permutas recebidas no mês</div><div class="val tnum">${brl(PARCERIAS.filter(x=>x.status==="ok"&&String(x.ok&&x.ok.data||"").startsWith(mes)).reduce((t,x)=>t+(x.valorContra||0),0))}</div><div class="sub">valor do que a loja recebeu</div></div>
+    </div>
+    <div class="toolbar">
+      <button class="btn" id="pa_nova">+ Nova parceria / permuta</button>
+      <input class="inp" id="pa_q" placeholder="Buscar parceiro, @instagram, peça…" value="${esc(PARF.q)}" style="flex:1;min-width:200px" autocomplete="off">
+      <div class="sizes" id="pa_f">${[["pend","Aguardando"],["ok","Concluídas"],["todas","Todas"]].map(([k,l])=>`<button type="button" data-f="${k}" class="${PARF.sit===k?"on":""}">${l}</button>`).join("")}</div>
+    </div>
+    <div class="card"><div class="card-b pad0"><div class="tw"><table>
+      <thead><tr><th>Data</th><th>Parceiro</th><th>Peças entregues</th><th class="num">Valor</th><th>Contrapartida</th><th>Situação</th><th></th></tr></thead>
+      <tbody>${lista.length?lista.map(x=>`<tr>
+        <td class="tnum">${fmtDate(x.data)}<div class="hint">${esc(x.user||"")}</div></td>
+        <td><b>${esc(x.parceiro)}</b><div class="hint">${esc(x.tipo)}</div>${x.insta?`<div class="hint">${esc(x.insta)}</div>`:""}${x.tel?`<div class="hint">${esc(telFmt(x.tel))}</div>`:""}</td>
+        <td style="max-width:260px"><div class="hint" style="color:var(--fg)">${x.itens.map(i=>`${i.qtd>1?i.qtd+"× ":""}${esc(i.nome)} <span style="color:var(--muted)">${esc([i.cor,i.tam].filter(Boolean).join(" · "))}</span>`).join("<br>")}</div></td>
+        <td class="num tnum"><b>${brl(x.valor)}</b>${ADM()&&x.custo?`<div class="hint">custo ${brl(x.custo)}</div>`:""}</td>
+        <td style="max-width:240px">${esc(x.contra||"—")}${x.valorContra?`<div class="hint">vale ${brl(x.valorContra)}</div>`:""}${x.prazo?`<div class="hint" style="${parcAtrasada(x)?"color:var(--crit);font-weight:700":""}">até ${fmtDate(x.prazo)}${parcAtrasada(x)?" — atrasada":""}</div>`:""}${x.obs?`<div class="hint">${esc(x.obs)}</div>`:""}</td>
+        <td>${x.status==="ok"?`<span class="chip good">Recebida</span><div class="hint">${esc(x.ok.quando)}</div>${x.ok.obs?`<div class="hint">${/^https?:\/\//i.test(x.ok.obs)?`<a href="${esc(x.ok.obs)}" target="_blank" rel="noopener">ver post</a>`:esc(x.ok.obs)}</div>`:""}`
+          :`<span class="chip ${parcAtrasada(x)?"crit":"warn"}">${parcAtrasada(x)?"Atrasada":"Aguardando"}</span>`}</td>
+        <td style="text-align:right;white-space:nowrap">${x.status==="ok"?`<button class="btn ghost sm" data-paun="${x.id}">Reabrir</button>`:`<button class="btn sm" data-paok="${x.id}">Recebi</button>`}
+          ${x.tel&&telOk(x.tel)?`<a class="btn ghost sm" href="https://wa.me/55${x.tel}" target="_blank" rel="noopener">WhatsApp</a>`:""}
+          <button class="btn ghost sm" data-paexc="${x.id}" title="Excluir (senha do administrador)">Excluir</button></td></tr>`).join("")
+        :`<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">${q?"Nada com essa busca.":PARF.sit==="pend"?"Nenhuma parceria aguardando contrapartida.":"Nenhuma parceria registrada ainda."}</td></tr>`}</tbody>
+    </table></div></div></div>
+    <div class="hint" style="margin-top:10px">As peças entregues saem do estoque (ficam registradas nos ajustes de estoque com o motivo “Parceria / permuta”) e <b>não</b> entram no faturamento. Para algo que não está no estoque, bipe o código genérico ${COD_GENERICO} e escreva o nome e o valor.</div>
+  </div>`;
+  $("#pa_nova").addEventListener("click",()=>modalNovaParceria());
+  $("#pa_q").addEventListener("input",e=>{ PARF.q=e.target.value; const p=e.target.selectionStart; viewParcerias(); const i=$("#pa_q"); i.focus(); i.setSelectionRange(p,p); });
+  $("#pa_f").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;PARF.sit=b.dataset.f;viewParcerias();});
+  $("#view").querySelectorAll("[data-paok]").forEach(b=>b.addEventListener("click",()=>modalParceriaOk(PARCERIAS.find(x=>x.id===+b.dataset.paok))));
+  $("#view").querySelectorAll("[data-paun]").forEach(b=>b.addEventListener("click",()=>{ const x=PARCERIAS.find(y=>y.id===+b.dataset.paun); if(!x||!confirm(`Reabrir a parceria de ${x.parceiro} (volta para "Aguardando")?`)) return; x.status="pend"; delete x.ok; viewParcerias(); }));
+  $("#view").querySelectorAll("[data-paexc]").forEach(b=>b.addEventListener("click",()=>excluirParceria(PARCERIAS.find(x=>x.id===+b.dataset.paexc))));
+}
+function modalParceriaOk(x){
+  if(!x) return;
+  modal(`<h3>Contrapartida recebida — ${esc(x.parceiro)}</h3>
+    <div class="infobox" style="gap:2px"><b>${esc(x.contra||"Contrapartida")}</b><div class="hint">${parcPecas(x)} peça(s) entregues em ${fmtDate(x.data)} · ${brl(x.valor)}</div></div>
+    <div class="g g2">
+      <div class="field"><label>Data</label><input class="inp" id="po_data" type="date" value="${hojeISO()}" max="${hojeISO()}"></div>
+      <div class="field"><label>Valor do que a loja recebeu</label><input class="inp" id="po_val" inputmode="decimal" placeholder="opcional" value="${x.valorContra?x.valorContra.toFixed(2).replace(".",","):""}"></div>
+    </div>
+    <div class="field"><label>Link do post / observação</label><input class="inp" id="po_obs" maxlength="300" placeholder="Ex.: https://instagram.com/p/… ou “fez 3 stories”"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="po_ok">Confirmar</button></div>`);
+  setTimeout(()=>$("#po_obs")?.focus(),40);
+  $("#po_ok").addEventListener("click",()=>{
+    const v=parseNum(String($("#po_val").value).replace(/\.(?=\d{3}(?:\D|$))/g,""));
+    x.status="ok"; x.ok={data:$("#po_data").value||hojeISO(),quando:`${fmtDate($("#po_data").value||hojeISO())} · ${SESSION.name}`,obs:$("#po_obs").value.trim()};
+    if(v>0) x.valorContra=+v.toFixed(2);
+    closeModal(); viewParcerias(); toast(`Contrapartida de ${x.parceiro} registrada.`);
+  });
+}
+function excluirParceria(x){
+  if(!x) return;
+  askAdminPw(()=>{
+    if(!confirm(`Excluir a parceria de ${x.parceiro} (${brl(x.valor)})? As ${parcPecas(x)} peça(s) voltam para o estoque.`)) return;
+    const quando=agoraStr();
+    x.itens.forEach(i=>{ const p=ESTOQUE.find(y=>y.sku===i.sku); if(!p||ehGenerico(p)) return;
+      AJUSTES.unshift({data:quando,sku:p.sku,nome:p.nome,motivo:"Parceria excluída (peça voltou)",obs:x.parceiro,antes:p.qtd,depois:p.qtd+i.qtd,user:SESSION.name,autor:SESSION.name});
+      p.qtd+=i.qtd; });
+    PARCERIAS=PARCERIAS.filter(y=>y!==x); closeModal(); viewParcerias(); toast(`Parceria de ${x.parceiro} excluída; peças de volta ao estoque.`);
+  },`Excluir a parceria de ${esc(x.parceiro)} (${brl(x.valor)}). Confirme com a senha do administrador.`);
+}
+function modalNovaParceria(){
+  const itens=[]; // {p,qtd,nome,preco}
+  modal(`<h3>Nova parceria / permuta</h3>
+    <div class="g g2">
+      <div class="field"><label>Tipo <span class="req">*</span></label><select class="inp" id="pn_tipo">${TIPOS_PARC.map(t=>`<option>${t}</option>`).join("")}</select></div>
+      <div class="field"><label>Prazo da contrapartida</label><input class="inp" id="pn_prazo" type="date" value="${somaDiasISO(hojeISO(),7)}"></div>
+    </div>
+    <div class="g g2">
+      <div class="field"><label>Telefone</label><input class="inp" id="pn_tel" placeholder="(49) 9…" inputmode="tel"></div>
+      <div class="field"><label>Parceiro <span class="req">*</span></label><input class="inp" id="pn_nome" placeholder="Nome da pessoa ou empresa"></div>
+    </div>
+    <div class="field"><label>Instagram / empresa</label><input class="inp" id="pn_insta" placeholder="@perfil ou nome da empresa"></div>
+    <div class="g g2">
+      <div class="field"><label>O que a loja recebe em troca <span class="req">*</span></label><input class="inp" id="pn_contra" maxlength="200" placeholder="Ex.: 1 post + 3 stories marcando a loja"></div>
+      <div class="field"><label>Valor da contrapartida</label><input class="inp" id="pn_vc" inputmode="decimal" placeholder="opcional (ex.: valor do serviço)"></div>
+    </div>
+    <div class="field"><label>Observação</label><input class="inp" id="pn_obs" maxlength="200"></div>
+    <div class="field"><label>Peças entregues <span class="req">*</span></label>
+      <div class="scanbar"><input class="inp" id="pn_code" autocomplete="off" placeholder="Bipe o código de barras (ou digite o código)"><button class="btn ghost" type="button" id="pn_add">Adicionar</button></div></div>
+    <div id="pn_lista"></div>
+    <div class="err" id="pn_err"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="pn_ok">🔒 Registrar e baixar do estoque</button></div>`,"wide");
+  const err=t=>{$("#pn_err").textContent=t;};
+  ligaTelNome("#pn_tel","#pn_nome");
+  const draw=()=>{
+    $("#pn_lista").innerHTML=itens.length?`<div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0"><tbody>
+      ${itens.map((x,k)=>`<tr><td><input class="inp" data-pnm="${k}" value="${esc(x.nome)}" maxlength="80" placeholder="Nome da peça" style="padding:6px 8px;font-size:13px;font-weight:700;min-width:170px">
+          <div class="hint">${ehGenerico(x.p)?"item genérico":`${esc(corCurta(x.p))} · Tam. ${esc(x.p.tam||"—")} · ${x.p.qtd} em estoque`}</div></td>
+        <td class="num"><input class="inp" data-ppr="${k}" inputmode="decimal" value="${x.preco.toFixed(2).replace(".",",")}" title="Valor da peça (preço de venda)" style="width:86px;text-align:right"></td>
+        <td class="num"><input class="inp" type="number" min="1" data-pq="${k}" value="${x.qtd}" style="width:64px"></td>
+        <td><button class="icon-btn" style="width:28px;height:28px" data-prm="${k}" title="Remover">×</button></td></tr>`).join("")}</tbody></table></div>
+      <div style="text-align:right;font-weight:800;font-size:14px;margin-top:6px" id="pn_tot"></div>`
+      :`<div class="infobox" style="text-align:center;color:var(--muted)">Nenhuma peça ainda. Bipe as peças que o parceiro vai levar.</div>`;
+    const tot=()=>{ const e=$("#pn_tot"); if(e) e.textContent=`Total: ${brl(itens.reduce((t,x)=>t+x.qtd*x.preco,0))}`; }; tot();
+    $("#pn_lista").querySelectorAll("[data-pnm]").forEach(x=>x.addEventListener("input",()=>{itens[+x.dataset.pnm].nome=x.value;}));
+    $("#pn_lista").querySelectorAll("[data-ppr]").forEach(x=>{ x.addEventListener("focus",()=>x.select());
+      x.addEventListener("change",()=>{const it=itens[+x.dataset.ppr], v=parseNum(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",","); tot();}); });
+    $("#pn_lista").querySelectorAll("[data-pq]").forEach(x=>x.addEventListener("change",()=>{const it=itens[+x.dataset.pq], q=Math.max(1,parseInt(x.value)||1);
+      if(q>it.p.qtd&&!ehGenerico(it.p)){err(`Só há ${it.p.qtd} un. de ${it.p.nome} em estoque.`); it.qtd=it.p.qtd;} else it.qtd=q; draw();}));
+    $("#pn_lista").querySelectorAll("[data-prm]").forEach(x=>x.addEventListener("click",()=>{itens.splice(+x.dataset.prm,1);draw();}));
+  };
+  const add=()=>{ const c=$("#pn_code").value.trim(); if(!c) return; $("#pn_code").value=""; err("");
+    const p=acharProduto(c); if(!p) return err(`Código ${c} não cadastrado.`);
+    if(ehGenerico(p)){ itens.push({p,qtd:1,nome:"",preco:+p.preco||0}); draw(); $(`#pn_lista [data-pnm="${itens.length-1}"]`)?.focus(); return; }
+    const it=itens.find(x=>x.p===p), ja=it?it.qtd:0;
+    if(ja+1>p.qtd) return err(`Sem estoque disponível de ${p.nome} (${corCurta(p)} · ${p.tam}).`);
+    it?it.qtd++:itens.push({p,qtd:1,nome:p.nome,preco:+p.preco||0}); draw(); $("#pn_code").focus(); };
+  $("#pn_add").addEventListener("click",add);
+  $("#pn_code").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();add();}});
+  draw(); setTimeout(()=>$("#pn_tel")?.focus(),50);
+  $("#pn_ok").addEventListener("click",()=>{
+    const parceiro=$("#pn_nome").value.trim(), contra=$("#pn_contra").value.trim(), tel=telNum($("#pn_tel").value);
+    if(!parceiro){ $("#pn_nome").focus(); return err("Informe o nome do parceiro."); }
+    if(tel&&!telOk(tel)){ $("#pn_tel").focus(); return err("Telefone incompleto: use DDD + número (ou deixe em branco)."); }
+    if(!contra){ $("#pn_contra").focus(); return err("Informe o que a loja recebe em troca."); }
+    if(!itens.length) return err("Bipe pelo menos uma peça.");
+    const semNome=itens.findIndex(x=>!String(x.nome||"").trim()); if(semNome>=0){ $(`#pn_lista [data-pnm="${semNome}"]`)?.focus(); return err("Digite o nome da peça."); }
+    const falta=itens.find(x=>x.qtd>x.p.qtd&&!ehGenerico(x.p)); if(falta) return err(`Estoque insuficiente de ${falta.p.nome}.`);
+    const vc=parseNum(String($("#pn_vc").value).replace(/\.(?=\d{3}(?:\D|$))/g,""));
+    const dados={tipo:$("#pn_tipo").value,parceiro,tel:telOk(tel)?tel:"",insta:$("#pn_insta").value.trim(),contra,valorContra:vc>0?+vc.toFixed(2):0,
+      prazo:$("#pn_prazo").value||"",obs:$("#pn_obs").value.trim()};
+    const valor=+itens.reduce((t,x)=>t+x.qtd*x.preco,0).toFixed(2);
+    guardAdmin(()=>{
+      const quando=agoraStr();
+      itens.forEach(x=>{ if(ehGenerico(x.p)) return;
+        AJUSTES.unshift({data:quando,sku:x.p.sku,nome:x.p.nome,motivo:"Parceria / permuta",obs:dados.parceiro,antes:x.p.qtd,depois:x.p.qtd-x.qtd,user:SESSION.name,autor:SESSION.name});
+        x.p.qtd-=x.qtd; });
+      const r={id:PARCERIAS.reduce((m,y)=>Math.max(m,y.id),0)+1,data:hojeISO(),hora:horaAgora(),user:SESSION.name,...dados,status:"pend",
+        itens:itens.map(x=>({sku:x.p.sku,nome:String(x.nome).trim(),cor:ehGenerico(x.p)?"":corCurta(x.p),tam:ehGenerico(x.p)?"":x.p.tam,qtd:x.qtd,preco:x.preco,custo:ehGenerico(x.p)?0:(+x.p.custo||0)})),
+        valor,custo:+itens.reduce((t,x)=>t+x.qtd*(ehGenerico(x.p)?0:(+x.p.custo||0)),0).toFixed(2)};
+      PARCERIAS.push(r); if(r.tel) salvaCliente(r.tel,r.parceiro);
+      closeModal(); PARF.sit="pend"; current="parcerias"; renderNav(); route();
+      toast(`Parceria com ${parceiro} registrada: ${parcPecas(r)} peça(s) baixadas do estoque.`);
+    },`Registrar ${dados.tipo.toLowerCase()} com ${esc(parceiro)} (${brl(valor)} em peças, sai do estoque sem venda). Confirme com a senha do administrador.`);
   });
 }
 
@@ -5116,6 +5274,7 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
     mes:       [()=>MES,         v=>{Object.keys(MES).forEach(k=>delete MES[k]);Object.assign(MES,v);}],
     comissao:  [()=>COMISSAO,    v=>{COMISSAO.splice(0,COMISSAO.length,...v);}],
     saidas:    [()=>SAIDAS,      v=>{SAIDAS=v;}], // condicional / costureira
+    parcerias: [()=>PARCERIAS,   v=>{PARCERIAS=v;}], // parcerias / permutas (peças entregues sem venda)
     devolucoes:[()=>DEVOLUCOES,  v=>{DEVOLUCOES=v;}], // trocas / vale-troca
     canceladas:[()=>CANCELADAS,  v=>{CANCELADAS=v;}], // vendas canceladas (saem de VENDAS, ficam aqui para consulta)
     caixas:    [()=>CAIXAS,      v=>{CAIXAS=v;}],     // abertura e fechamento de caixa
