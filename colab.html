@@ -2310,11 +2310,24 @@ function viewPDV(){
    A venda é feita na hora, pela Nova venda (pagamento "Desconto em folha" + senha do administrador).
    Aqui o administrador vê, no dia do pagamento, quanto descontar de cada funcionário e marca como descontado. */
 let FOF={sit:"pendente",mes:"",func:""};
+// desconto pode ser parcial: cada desconto fica em src.descs (histórico). "descontado" (texto) = quitado.
+// registros antigos sem histórico e com "descontado" contam como quitados.
+const foPago=s=>{ const d=s.descs||[]; if(d.length) return +d.reduce((t,x)=>t+(+x.valor||0),0).toFixed(2); return s.descontado?+s.valor:0; };
+const foResto=s=>Math.max(0,+(s.valor-foPago(s)).toFixed(2));
+function foQuita(s){ if(s.descs&&s.descs.length){ if(foResto(s)<=0.009) s.descontado=s.descs[s.descs.length-1].quando; else delete s.descontado; } }
+function foDescontar(src,val,obs){
+  const at=`${agoraStr()} · ${SESSION.name}`;
+  if(!src.descs) src.descs=src.descontado?[{valor:+src.valor,quando:src.descontado,obs:"registro antigo"}]:[];
+  src.descs.push({valor:+(+val).toFixed(2),quando:at,user:SESSION.name,...(obs?{obs}:{})});
+  if(foResto(src)<=0.009) src.descontado=at; else delete src.descontado;
+}
+const foFuncs=atual=>{ const f=USERS.filter(u=>u.ativo!==false).map(u=>u.name); if(atual&&!f.includes(atual)) f.push(atual); return f; };
 function viewFolha(){
   if(SESSION.role!=="admin"){ current="dash"; return route(); }
   // compras (vendas em desconto em folha) + vales/adiantamentos (ficam nas despesas, não são venda)
   const todas=[...VENDAS.filter(v=>v.pay===PAG_FOLHA).map(v=>({src:v,func:v.func,dataISO:v.dataISO,hora:v.hora,desc:String(v.desc||"").replace(/ — funcionário: .*$/,""),vend:v.vend,valor:v.valor,descontado:v.descontado})),
     ...DESPESAS.filter(d=>d.adiant).map(d=>({src:d,vale:true,func:d.adiant.func,dataISO:d.data,hora:d.hora||"",desc:"Vale / adiantamento"+(d.adiant.obs?` — ${d.adiant.obs}`:""),vend:d.adiant.por||d.user||"",valor:d.valor,descontado:d.descontado}))];
+  todas.forEach(t=>{ t.pago=foPago(t.src); t.resto=foResto(t.src); t.descs=t.src.descs||[]; t.descontado=t.resto<=0.009?(t.src.descontado||"descontado"):""; });
   const funcDe=v=>v.func||"Não informado";
   const meses=[...new Set(todas.map(v=>String(v.dataISO||"").slice(0,7)).filter(Boolean))].sort().reverse();
   const funcs=[...new Set(todas.map(funcDe))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
@@ -2322,13 +2335,13 @@ function viewFolha(){
     &&(!FOF.mes||String(v.dataISO||"").startsWith(FOF.mes))&&(!FOF.func||funcDe(v)===FOF.func))
     .sort((a,b)=>funcDe(a).localeCompare(funcDe(b),"pt-BR")||String(a.dataISO).localeCompare(String(b.dataISO)));
   const grupos={}; lista.forEach(v=>{(grupos[funcDe(v)]=grupos[funcDe(v)]||[]).push(v);});
-  const pend=todas.filter(v=>!v.descontado), totPend=pend.reduce((s,v)=>s+v.valor,0);
+  const pend=todas.filter(v=>!v.descontado), totPend=pend.reduce((s,v)=>s+v.resto,0);
   const mesLbl=ym=>`${MESES_L[+ym.slice(5,7)-1]}/${ym.slice(0,4)}`;
   $("#view").innerHTML=`
   <div class="section">
     <div class="tiles compact" style="margin-bottom:14px">
       <div class="tile"><div class="lbl"><span class="dot" style="background:#7a4cc2"></span>A descontar (total)</div><div class="val tnum">${brl(totPend)}</div><div class="sub">${pend.length} lançamento(s) · ${new Set(pend.map(funcDe)).size} funcionário(s)</div></div>
-      <div class="tile"><div class="lbl"><span class="dot" style="background:var(--good)"></span>Já descontado</div><div class="val tnum">${brl(todas.filter(v=>v.descontado).reduce((s,v)=>s+v.valor,0))}</div><div class="sub">${todas.filter(v=>v.descontado).length} lançamento(s)</div></div>
+      <div class="tile"><div class="lbl"><span class="dot" style="background:var(--good)"></span>Já descontado</div><div class="val tnum">${brl(todas.reduce((s,v)=>s+v.pago,0))}</div><div class="sub">${todas.filter(v=>v.descontado).length} quitado(s)${todas.filter(v=>!v.descontado&&v.pago>0).length?` · ${todas.filter(v=>!v.descontado&&v.pago>0).length} parcial(is)`:""}</div></div>
     </div>
     <div class="toolbar" style="align-items:flex-end;flex-wrap:wrap">
       <div class="sizes" id="fo_sit">${[["pendente","A descontar"],["descontado","Descontadas"],["todas","Todas"]].map(([k,l])=>`<button type="button" data-s="${k}" class="${FOF.sit===k?"on":""}">${l}</button>`).join("")}</div>
@@ -2338,18 +2351,19 @@ function viewFolha(){
       <button class="btn" id="fo_vale">+ Vale / adiantamento</button>
     </div>
     ${Object.keys(grupos).length?Object.entries(grupos).map(([f,vs])=>{
-      const tot=vs.reduce((s,v)=>s+v.valor,0), pendF=vs.filter(v=>!v.descontado);
+      const tot=vs.reduce((s,v)=>s+v.valor,0), pendF=vs.filter(v=>!v.descontado), falta=pendF.reduce((s,v)=>s+v.resto,0);
       return `<div class="card" style="margin-bottom:14px">
-        <div class="card-h"><h3>${esc(f)}</h3><span class="chip" style="color:#7a4cc2;background:#7a4cc222">${brl(tot)}</span>
+        <div class="card-h"><h3>${esc(f)}</h3><span class="chip" style="color:#7a4cc2;background:#7a4cc222">${brl(tot)}</span>${falta>0.009&&Math.abs(falta-tot)>0.009?`<span class="chip warn">falta ${brl(falta)}</span>`:""}
           <span class="hint">${vs.length} lançamento(s)</span>
-          ${pendF.length?`<button class="btn sm" style="margin-left:auto" data-desc="${esc(f)}">✓ Marcar como descontado (${brl(pendF.reduce((s,v)=>s+v.valor,0))})</button>`:""}</div>
+          ${pendF.length?`<button class="btn sm" style="margin-left:auto" data-desc="${esc(f)}">✓ Marcar tudo como descontado (${brl(falta)})</button>`:""}</div>
         <div class="card-b pad0"><div class="tw"><table style="min-width:0">
           <thead><tr><th>Data</th><th>Descrição</th><th>Lançada por</th><th class="num">Valor</th><th>Situação</th><th></th></tr></thead>
           <tbody>${vs.map(v=>`<tr><td class="tnum">${v.dataISO?fmtDate(v.dataISO):"—"}${v.hora?`<div class="hint">${esc(v.hora)}</div>`:""}</td>
             <td>${v.vale?`<span class="chip" style="color:#b45309;background:#b4530922;margin-right:6px">Vale</span>`:`<span class="chip" style="margin-right:6px">Compra</span>`}${esc(v.desc)}</td><td>${esc(v.vend||"—")}</td>
-            <td class="num tnum"><b>${brl(v.valor)}</b></td>
-            <td>${v.descontado?`<span class="chip good">Descontado</span><div class="hint">${esc(v.descontado)}</div>`:`<span class="chip warn">A descontar</span>`}</td>
-            <td style="text-align:right">${v.vale?"":`<button class="btn ghost sm" data-conv="${lista.indexOf(v)}" title="Foi um vale/adiantamento lançado como venda">É vale</button>`}</td></tr>`).join("")}</tbody>
+            <td class="num tnum"><b>${brl(v.valor)}</b>${v.pago>0.009&&!v.descontado?`<div class="hint" style="color:var(--good)">descontado ${brl(v.pago)}</div><div class="hint" style="color:var(--warn);font-weight:700">falta ${brl(v.resto)}</div>`:""}</td>
+            <td>${v.descontado?`<span class="chip good">Descontado</span>`:v.pago>0.009?`<span class="chip" style="color:#3257c5;background:#3257c522">Parcial</span>`:`<span class="chip warn">A descontar</span>`}
+              ${v.descs.length?v.descs.map(x=>`<div class="hint">−${brl(x.valor)} · ${esc(x.quando)}${x.obs?` · ${esc(x.obs)}`:""}</div>`).join(""):v.descontado&&v.src.descontado?`<div class="hint">${esc(v.src.descontado)}</div>`:""}</td>
+            <td style="text-align:right;white-space:nowrap">${v.descontado?"":`<button class="btn sm" data-fodesc="${lista.indexOf(v)}" title="Registrar desconto (total ou parcial)">Descontar</button> `}<button class="btn ghost sm" data-foed="${lista.indexOf(v)}">Editar</button> <button class="btn ghost sm" data-foexc="${lista.indexOf(v)}" title="Excluir (senha do administrador)">Excluir</button>${v.vale?"":` <button class="btn ghost sm" data-conv="${lista.indexOf(v)}" title="Foi um vale/adiantamento lançado como venda">É vale</button>`}</td></tr>`).join("")}</tbody>
         </table></div></div></div>`;}).join("")
     :`<div class="card"><div class="card-b"><div class="infobox" style="text-align:center;color:var(--muted)">${todas.length?"Nada com esses filtros.":"Nada para descontar ainda. Compras de funcionário são feitas na Nova venda com o pagamento “Desconto em folha”; vales, no botão “+ Vale / adiantamento”."}</div></div></div>`}
   </div>`;
@@ -2357,13 +2371,16 @@ function viewFolha(){
   $("#fo_mes").addEventListener("change",e=>{FOF.mes=e.target.value;viewFolha();});
   $("#fo_func").addEventListener("change",e=>{FOF.func=e.target.value;viewFolha();});
   $("#view").querySelectorAll("[data-desc]").forEach(b=>b.addEventListener("click",()=>{
-    const f=b.dataset.desc, alvo=lista.filter(v=>funcDe(v)===f&&!v.descontado), tot=alvo.reduce((s,v)=>s+v.valor,0);
-    askAdminPw(()=>{ const q=`${agoraStr()} · ${SESSION.name}`; alvo.forEach(v=>{v.src.descontado=q;}); viewFolha();
+    const f=b.dataset.desc, alvo=lista.filter(v=>funcDe(v)===f&&!v.descontado), tot=alvo.reduce((s,v)=>s+v.resto,0);
+    askAdminPw(()=>{ alvo.forEach(v=>foDescontar(v.src,v.resto,"")); viewFolha();
       toast(`${f}: ${brl(tot)} marcado como descontado.`); },
       `Marcar ${alvo.length} lançamento(s) de ${esc(f)} (${brl(tot)}) como descontadas do salário. Confirme com a senha do administrador.`);
   }));
   $("#fo_vale").addEventListener("click",()=>modalVale());
   $("#view").querySelectorAll("[data-conv]").forEach(b=>b.addEventListener("click",()=>modalVale(lista[+b.dataset.conv].src)));
+  $("#view").querySelectorAll("[data-fodesc]").forEach(b=>b.addEventListener("click",()=>modalFoDescontar(lista[+b.dataset.fodesc])));
+  $("#view").querySelectorAll("[data-foed]").forEach(b=>b.addEventListener("click",()=>modalFoEditar(lista[+b.dataset.foed])));
+  $("#view").querySelectorAll("[data-foexc]").forEach(b=>b.addEventListener("click",()=>foExcluir(lista[+b.dataset.foexc])));
   $("#fo_print").addEventListener("click",()=>{
     if(!lista.length) return toast("Nada para imprimir com esses filtros.");
     const filtros=[FOF.sit==="pendente"?"a descontar":FOF.sit==="descontado"?"descontadas":"todas",FOF.mes&&mesLbl(FOF.mes),FOF.func].filter(Boolean).join(" · ");
@@ -2371,10 +2388,89 @@ function viewFolha(){
       <div class="meta">Emitido em ${agoraStr()} por ${esc(SESSION.name)} · ${esc(filtros)}</div>
       ${Object.entries(grupos).map(([f,vs])=>`<h3 style="margin:14px 0 4px;font-size:13px">${esc(f)} — ${brl(vs.reduce((s,v)=>s+v.valor,0))}</h3>
         <table><thead><tr><th>Data</th><th>Descrição</th><th class="n">Valor</th><th>Situação</th></tr></thead>
-        <tbody>${vs.map(v=>`<tr><td>${v.dataISO?fmtDate(v.dataISO):"—"}</td><td>${v.vale?"[Vale] ":""}${esc(v.desc)}</td><td class="n">${brl(v.valor)}</td><td>${v.descontado?"Descontado":"A descontar"}</td></tr>`).join("")}</tbody>
-        <tfoot><tr><td colspan="2">Total ${esc(f)}</td><td class="n">${brl(vs.reduce((s,v)=>s+v.valor,0))}</td><td></td></tr></tfoot></table>
+        <tbody>${vs.map(v=>`<tr><td>${v.dataISO?fmtDate(v.dataISO):"—"}</td><td>${v.vale?"[Vale] ":""}${esc(v.desc)}</td><td class="n">${brl(v.valor)}</td><td>${v.descontado?"Descontado":v.pago>0.009?`Parcial: descontado ${brl(v.pago)}, falta ${brl(v.resto)}`:"A descontar"}</td></tr>`).join("")}</tbody>
+        <tfoot><tr><td colspan="2">Total ${esc(f)}</td><td class="n">${brl(vs.reduce((s,v)=>s+v.valor,0))}</td><td>${vs.some(v=>!v.descontado)?`a descontar: ${brl(vs.reduce((s,v)=>s+v.resto,0))}`:""}</td></tr></tfoot></table>
         <div class="ass"><div>${esc(f)}</div><div>Administrador</div></div>`).join("")}`,"portrait");
   });
+}
+
+// registra um desconto (total ou parcial) de um lançamento; o que já foi descontado fica no histórico
+function modalFoDescontar(v){
+  modal(`<h3>Descontar do salário — ${esc(v.func||"")}</h3>
+    <div class="infobox" style="gap:2px"><b>${fmtDate(v.dataISO)} · ${v.vale?"Vale":"Compra"} · ${esc(v.desc)}</b>
+      <div class="hint">Valor ${brl(v.valor)}${v.pago>0.009?` · já descontado ${brl(v.pago)}`:""} · <b>falta ${brl(v.resto)}</b></div>
+      ${v.descs.map(x=>`<div class="hint">−${brl(x.valor)} · ${esc(x.quando)}${x.obs?` · ${esc(x.obs)}`:""}</div>`).join("")}</div>
+    <div class="g g2">
+      <div class="field"><label>Valor descontado agora <span class="req">*</span></label><input class="inp" id="fd_val" inputmode="decimal" value="${v.resto.toFixed(2).replace(".",",")}"></div>
+      <div class="field"><label>Observação</label><input class="inp" id="fd_obs" maxlength="120" placeholder="Ex.: folha de novembro"></div>
+    </div>
+    <div class="hint">Se descontar menos que o total, o restante continua “a descontar” e o histórico fica guardado.</div>
+    <div class="err" id="fd_err"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="fd_ok">🔒 Registrar desconto</button></div>`);
+  setTimeout(()=>{ const i=$("#fd_val"); i?.focus(); i?.select(); },40);
+  $("#fd_ok").addEventListener("click",()=>{
+    const val=+(parseNum($("#fd_val").value.replace(/\.(?=\d{3}(?:\D|$))/g,""))||0).toFixed(2), obs=$("#fd_obs").value.trim();
+    if(!(val>0)) return $("#fd_err").textContent="Informe o valor descontado.";
+    if(val>v.resto+0.009) return $("#fd_err").textContent=`O valor passa do que falta descontar (${brl(v.resto)}).`;
+    askAdminPw(()=>{ foDescontar(v.src,val,obs); closeModal(); viewFolha();
+      const r=foResto(v.src); toast(r>0.009?`${v.func}: descontado ${brl(val)}, falta ${brl(r)}.`:`${v.func}: ${v.vale?"vale":"compra"} quitado.`); },
+      `Registrar desconto de ${brl(val)} de ${esc(v.func||"")}. Confirme com a senha do administrador.`);
+  });
+}
+// edita funcionário / data / valor / observação (vale) e o histórico de descontos
+function modalFoEditar(v){
+  const src=v.src, ehVale=!!v.vale;
+  let descs=(src.descs||[]).map(x=>({...x})), antigo=!src.descs&&!!src.descontado;
+  const obs0=ehVale?(src.adiant.obs||""):"";
+  modal(`<h3>Editar ${ehVale?"vale / adiantamento":"compra"} — ${esc(v.func||"")}</h3>
+    <div class="formrow">
+      <div class="field"><label>Funcionário</label><select class="inp" id="fe_func">${foFuncs(v.func).map(f=>`<option ${f===v.func?"selected":""}>${esc(f)}</option>`).join("")}</select></div>
+      <div class="field"><label>Data</label><input class="inp" id="fe_data" type="date" value="${esc(v.dataISO||"")}" ${ehVale&&!src.cx?"":"disabled"}></div>
+    </div>
+    ${ehVale?`<div class="formrow">
+      <div class="field"><label>Valor (R$)</label><input class="inp" id="fe_val" inputmode="decimal" value="${(+src.valor).toFixed(2).replace(".",",")}"></div>
+      <div class="field"><label>Observação</label><input class="inp" id="fe_obs" maxlength="120" value="${esc(obs0)}"></div></div>`
+      :`<div class="infobox" style="gap:2px"><b>${esc(v.desc)} · ${brl(v.valor)}</b><div class="hint">O valor de uma compra não muda aqui (mexe no faturamento e no estoque). Se estiver errado, exclua (cancela a venda) e lance de novo.</div></div>`}
+    <div class="field"><label>Descontos já feitos</label><div id="fe_hist"></div></div>
+    <div class="err" id="fe_err"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="fe_ok">🔒 Salvar</button></div>`,"wide");
+  const draw=()=>{
+    $("#fe_hist").innerHTML=antigo?`<div class="infobox" style="flex-direction:row;align-items:center;gap:8px"><span style="flex:1">Marcado como descontado (total) em ${esc(src.descontado)}</span><button class="btn ghost sm" id="fe_unold">Desfazer</button></div>`
+      :descs.length?`<div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0"><tbody>${descs.map((x,k)=>`<tr>
+          <td class="tnum" style="white-space:nowrap">${esc(x.quando)}</td><td style="font-size:12px">${esc(x.obs||"")}</td>
+          <td class="num tnum">−${brl(x.valor)}</td><td><button class="icon-btn" style="width:28px;height:28px" data-ferm="${k}" title="Tirar este desconto do histórico">×</button></td></tr>`).join("")}</tbody></table></div>`
+      :`<div class="hint">Nenhum desconto feito ainda.</div>`;
+    $("#fe_unold")?.addEventListener("click",()=>{ antigo=false; draw(); });
+    $("#fe_hist").querySelectorAll("[data-ferm]").forEach(b=>b.addEventListener("click",()=>{ descs.splice(+b.dataset.ferm,1); draw(); }));
+  };
+  draw();
+  $("#fe_ok").addEventListener("click",()=>{
+    const func=$("#fe_func").value, data=$("#fe_data").value;
+    const val=ehVale?+(parseNum($("#fe_val").value.replace(/\.(?=\d{3}(?:\D|$))/g,""))||0).toFixed(2):+src.valor;
+    const obs=ehVale?$("#fe_obs").value.trim():"";
+    if(!func) return $("#fe_err").textContent="Escolha o funcionário.";
+    if(!(val>0)) return $("#fe_err").textContent="Informe o valor.";
+    const pago=antigo?val:descs.reduce((t,x)=>t+x.valor,0);
+    if(pago>val+0.009) return $("#fe_err").textContent=`Já foi descontado ${brl(pago)}, mais que o valor (${brl(val)}). Tire algum desconto do histórico.`;
+    askAdminPw(()=>{
+      if(ehVale){ src.adiant.func=func; if(obs) src.adiant.obs=obs; else delete src.adiant.obs;
+        src.desc=`${func}${obs?" — "+obs:""}`; src.valor=val; if(!src.cx&&data) src.data=data; }
+      else { src.func=func; src.desc=String(src.desc||"").replace(/ — funcionário: .*$/,"")+(String(src.desc||"").includes(" — funcionário: ")?` — funcionário: ${func}`:""); }
+      if(antigo){ /* continua quitado do jeito antigo */ }
+      else if(descs.length){ src.descs=descs; foQuita(src); }
+      else { delete src.descs; delete src.descontado; }
+      closeModal(); viewFolha(); toast("Lançamento alterado.");
+    },`Salvar a alteração do lançamento de ${esc(func)}. Confirme com a senha do administrador.`);
+  });
+}
+// excluir: vale sai das despesas; compra é cancelada (peças voltam ao estoque, sai do faturamento)
+function foExcluir(v){
+  if(!v.vale) return cancelarVenda(v.src);
+  const d=v.src;
+  askAdminPw(()=>{
+    if(!confirm(`Excluir o vale de ${brl(d.valor)} de ${v.func} (${fmtDate(d.data)})? Ele sai das despesas${d.cx?" e do caixa":""}${v.pago>0.009?` e o histórico de ${brl(v.pago)} descontado é apagado`:""}. Não dá para desfazer.`)) return;
+    DESPESAS=DESPESAS.filter(x=>x!==d); closeModal(); viewFolha(); toast("Vale excluído.");
+  },`Excluir o vale de ${brl(d.valor)} de ${esc(v.func||"")}. Confirme com a senha do administrador.`);
 }
 
 // vale / adiantamento: é despesa (não é venda) e fica na folha para descontar do salário.
@@ -2418,7 +2514,7 @@ function modalVale(v){
       }
       const d={id:DESPESAS.reduce((m,x)=>Math.max(m,+x.id||0),0)+1,data:cx?(v?v.dataISO:hojeISO()):data,forn:"Vale / adiantamento",
         desc:`${func}${obs?" — "+obs:""}`,pay,valor:+val.toFixed(2),adiant:{func,por:v?(v.vend||SESSION.name):SESSION.name,...(obs?{obs}:{})},
-        ...(v&&v.descontado?{descontado:v.descontado}:{}),
+        ...(v&&v.descontado?{descontado:v.descontado}:{}),...(v&&v.descs?{descs:v.descs}:{}),
         ...(cx?{cx:cx.id,hora:(v&&v.hora)||horaAgora(),user:SESSION.name}:{})};
       DESPESAS.unshift(d); closeModal(); viewFolha();
       toast(v?`Convertido: ${brl(d.valor)} de ${func} agora é vale (despesa), não venda.`:`Vale de ${brl(d.valor)} para ${func} lançado nas despesas.`);
@@ -2747,7 +2843,7 @@ function cancelarVenda(v){
       if(v.pedidoSite&&typeof lojaPedidoStatus==="function") lojaPedidoStatus(v.pedidoSite,"confirmado",true);
       VENDAS.splice(k,1);
       CANCELADAS.push({...v,cancelada:{data:hojeISO(),hora:horaAgora(),user:SESSION.name,motivo}});
-      closeModal(); if(PDV.ultima===v) PDV.ultima=null; viewVendas(); toast(`Venda de ${brl(v.valor)} cancelada.`);
+      closeModal(); if(PDV.ultima===v) PDV.ultima=null; route(); toast(`Venda de ${brl(v.valor)} cancelada.`);
     },`Cancelar a venda de ${brl(v.valor)}. Confirme com a senha do administrador.`);
   });
 }
@@ -4706,7 +4802,7 @@ function modalDespesa(ed){
       if(cxPay()&&ed.cx) Object.assign(d,{data:ed.data,cx:ed.cx,hora:ed.hora,user:ed.user});
       else if(cxPay()){ const c=caixaAberto(); if(!c) return toast("Abra o caixa para lançar como dinheiro do caixa.");
         Object.assign(d,{data:hojeISO(),cx:c.id,hora:horaAgora(),user:SESSION.name}); }
-      if(ed.adiant) d.adiant=ed.adiant; if(ed.descontado) d.descontado=ed.descontado;
+      if(ed.adiant) d.adiant=ed.adiant; if(ed.descontado) d.descontado=ed.descontado; if(ed.descs) d.descs=ed.descs;
       const k=DESPESAS.indexOf(ed); if(k>=0) DESPESAS[k]=d; else DESPESAS.unshift(d);
       closeModal(); viewDespesas(); toast("Despesa alterada."); return;
     }
