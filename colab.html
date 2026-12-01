@@ -2788,8 +2788,8 @@ function modalNovaSaida(){
       <div class="field"><label>Previsão de retorno</label><input class="inp" id="sa_prev" type="date" value="${somaDias(2)}"></div>
     </div>
     <div class="g g2">
-      <div class="field"><label id="sa_plbl">Cliente <span class="req">*</span></label><input class="inp" id="sa_pessoa" placeholder="Nome"></div>
       <div class="field"><label>Telefone</label><input class="inp" id="sa_contato" placeholder="(49) 9…" inputmode="tel"></div>
+      <div class="field"><label id="sa_plbl">Cliente <span class="req">*</span></label><input class="inp" id="sa_pessoa" placeholder="Nome"></div>
     </div>
     <div class="field"><label>Observação</label><input class="inp" id="sa_obs" placeholder="Ex.: fazer barra 2 cm / cliente volta sábado"></div>
     <div class="field"><label>Peças <span class="req">*</span></label>
@@ -2828,7 +2828,7 @@ function modalNovaSaida(){
     it?it.qtd++:itens.push({p,qtd:1,nome:p.nome,preco:+p.preco||0}); draw(); $("#sa_code").focus(); };
   $("#sa_add").addEventListener("click",add);
   $("#sa_code").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();add();}});
-  draw(); setTimeout(()=>$("#sa_pessoa")?.focus(),50);
+  draw(); setTimeout(()=>$("#sa_contato")?.focus(),50);
   $("#sa_ok").addEventListener("click",()=>{
     const tipo=$("#sa_tipo").value, pessoa=$("#sa_pessoa").value.trim();
     if(!pessoa) return err(tipo==="Condicional"?"Informe o nome do cliente.":"Informe o nome da costureira.");
@@ -3018,8 +3018,8 @@ function modalNovaDevolucao(venda){
   modal(`<h3>Nova devolução / troca</h3>
     ${venda?`<div class="infobox" style="gap:2px"><b>Venda de ${fmtDate(venda.dataISO)}${venda.hora?` às ${esc(venda.hora)}`:""} · ${brl(venda.valor)} · ${esc(venda.pay)}</b><div class="hint">${esc(venda.desc)}</div><div class="hint">Tire (×) as peças que não voltaram ou ajuste a quantidade.</div></div>`:""}
     <div class="g g2">
-      <div class="field"><label>Cliente <span class="req">*</span></label><input class="inp" id="dv_cli" placeholder="Nome"></div>
       <div class="field"><label>Telefone <span class="req">*</span></label><input class="inp" id="dv_tel" placeholder="(49) 9…" inputmode="tel"></div>
+      <div class="field"><label>Cliente <span class="req">*</span></label><input class="inp" id="dv_cli" placeholder="Nome"></div>
     </div>
     <div class="g g2">
       <div class="field"><label>Motivo <span class="req">*</span></label><select class="inp" id="dv_mot">${MOTIVOS_DEV.map(m=>`<option>${m}</option>`).join("")}</select></div>
@@ -3074,7 +3074,7 @@ function modalNovaDevolucao(venda){
     if(!itens.length) err(ja.length?"Todas as peças desta venda já foram devolvidas.":"As peças desta venda não estão mais no cadastro. Bipe as peças.");
     else if(faltam.length) err(`Código(s) ${faltam.join(", ")} não estão mais no cadastro.`);
   }
-  draw(); setTimeout(()=>(venda&&$("#dv_cli").value?$("#dv_mot"):$("#dv_cli"))?.focus(),50);
+  draw(); setTimeout(()=>(venda&&$("#dv_cli").value?$("#dv_mot"):$("#dv_tel"))?.focus(),50);
   const registrar=trocar=>{
     const cliente=$("#dv_cli").value.trim();
     if(!cliente) return err("Informe o nome do cliente.");
@@ -3202,8 +3202,8 @@ function modalLancarCredito(c){
   modal(`<h3>Lançar crédito para cliente</h3>
     <div class="hint">Use quando o cliente comprou, devolveu e ficou com crédito, mas não dá para bipar as peças (ex.: devolução feita antes do sistema). Se as peças estão aqui e devem voltar ao estoque, use “+ Devolução com peças”.</div>
     <div class="g g2">
-      <div class="field"><label>Cliente <span class="req">*</span></label><input class="inp" id="lc_cli" placeholder="Nome" value="${c?esc(c.nome||""):""}"></div>
       <div class="field"><label>Telefone <span class="req">*</span></label><input class="inp" id="lc_tel" placeholder="(49) 9…" inputmode="tel" value="${c&&c.tel?esc(telFmt(c.tel)):""}"></div>
+      <div class="field"><label>Cliente <span class="req">*</span></label><input class="inp" id="lc_cli" placeholder="Nome" value="${c?esc(c.nome||""):""}"></div>
     </div>
     <div class="g g2">
       <div class="field"><label>Valor do crédito <span class="req">*</span></label><input class="inp" id="lc_val" inputmode="decimal" placeholder="0,00"></div>
@@ -3212,7 +3212,7 @@ function modalLancarCredito(c){
     <div class="field"><label>O que aconteceu <span class="req">*</span></label><input class="inp" id="lc_obs" maxlength="200" placeholder="Ex.: comprou 2 camisetas dia 10/11, devolveu 1"></div>
     <div class="err" id="lc_err"></div>
     <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="lc_ok">🔒 Lançar crédito</button></div>`,"wide");
-  setTimeout(()=>$(c?"#lc_val":"#lc_cli")?.focus(),40);
+  setTimeout(()=>$(c?"#lc_val":"#lc_tel")?.focus(),40);
   const err=t=>{$("#lc_err").textContent=t;};
   ligaTelNome("#lc_tel","#lc_cli");
   $("#lc_ok").addEventListener("click",()=>{
