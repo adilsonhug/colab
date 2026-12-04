@@ -4471,6 +4471,76 @@ function lerXML(txt){
   return {origem:"XML "+tipo,tipo,forn:g(emit,"xFant")||g(emit,"xNome")||"—",cnpj:g(emit,"CNPJ"),
     numero:g(ide,"nNF")||g(ide,"nCFe"),chave:(inf.getAttribute("Id")||"").replace(/^\D+/,""),data:data||hojeISO(),itens};
 }
+/* ---- tabela com cabeçalho (planilha Excel/CSV ou PDF em colunas) ----
+   Acha a linha de títulos (Referência, Cód. cor, Tam., Descrição, Cor, Qtd., Valor unit., Total…) e lê cada valor
+   pela coluna em que está, em vez de adivinhar pelo texto. Outra tabela no mesmo arquivo (ex.: resumo) é ignorada. */
+const IMP_COLS=[["corcod",/^(cod(igo)? ?(da )?cor|cor ?cod(igo)?|cod cor)$/],["ean",/(^ean|barras|gtin)/],
+  ["ref",/^(ref|referencia|modelo|cod|codigo|cod produto|codigo produto|cod prod|sku|artigo)$/],["tam",/^(tam|tamanho|grade|tm)$/],
+  ["desc",/^(descricao|desc|produto|nome|item|descricao do produto|mercadoria)$/],["cor",/^(cor|cores)$/],
+  ["qtd",/^(qtd|qtde|qde|quant|quantidade|qt|pecas|pcs|un)$/],
+  ["unit",/^(valor unit|valor unitario|vlr unit|vl unit|v unit|unit|unitario|preco unit|preco unitario|preco|custo|custo unit|custo unitario|valor)$/],
+  ["total",/^(total|valor total|vlr total|vl total|subtotal|v total|total item)$/]];
+const normCab=x=>semAcento(String(x??"")).toLowerCase().replace(/[.:#ºª°()$]/g," ").replace(/\s+/g," ").trim();
+function impCabecalho(cells){ const m={}; cells.forEach((c,i)=>{ const t=normCab(c); if(!t||t.length>30) return;
+  const f=IMP_COLS.find(([k,re])=>!(k in m)&&re.test(t)); if(f) m[f[0]]=i; }); return m; }
+const cabOk=m=>"qtd" in m&&("desc" in m||"ref" in m)&&("unit" in m||("total" in m&&("tam" in m||"cor" in m||"corcod" in m)));
+const numTab=v=>{ if(typeof v==="number") return v; let t=String(v??"").replace(/R\$|\s/gi,""); if(!t) return 0;
+  if(/,\d{1,4}$/.test(t)) t=t.replace(/\./g,"").replace(",","."); else t=t.replace(/,/g,""); const n=parseFloat(t); return isNaN(n)?0:n; };
+const tituloImp=x=>String(x||"").toLowerCase().replace(/\s+/g," ").trim().replace(/(^|[\s\/-])([a-zà-ú])/g,(a,b,c)=>b+c.toUpperCase());
+function impLinhaTab(m,cel){
+  const g=k=>k in m?String(cel[m[k]]??"").trim():"";
+  const ref=g("ref"), desc=g("desc"), q=Math.round(numTab(g("qtd"))*1000)/1000;
+  if(!q||q<0) return null;
+  if(/^total\b|^subtotal\b/i.test(normCab(desc))||/^total\b/i.test(normCab(ref))) return null;
+  if(!ref&&!desc) return null;
+  let unit=numTab(g("unit")); if(!unit&&"total" in m) unit=numTab(g("total"))/q;
+  const tam=g("tam").toUpperCase(), corcod=g("corcod"), ean=g("ean").replace(/\D/g,"");
+  const cProd=ref?[ref.replace(/^0+(?=\d)/,""),corcod,tam].filter(Boolean).join("-"):"";
+  return impItem({ean,cProd,nome:tituloImp(desc||ref),q,custo:+unit||0,tam,cor:tituloImp(g("cor"))});
+}
+// linhas já em células (planilha): cada linha é um array
+function lerTabelaLinhas(rows){
+  let m=null; const itens=[];
+  rows.forEach(r=>{ const h=impCabecalho(r);
+    if(cabOk(h)){ m=h; return; }
+    if(Object.keys(h).length>=3){ m=null; return; }
+    if(!m) return; const it=impLinhaTab(m,r); if(it) itens.push(it); });
+  return itens;
+}
+// PDF: cada texto vai para a coluna cujo título está mais perto (pela posição na página)
+function lerTabelaPDF(ls){
+  let m=null, cen=null; const itens=[];
+  ls.forEach(l=>{ const h=impCabecalho(l.cells.map(c=>c.s));
+    if(cabOk(h)){ m=h; cen=l.cells.map(c=>c.x+(c.w||0)/2); return; }
+    if(Object.keys(h).length>=3){ m=null; return; }
+    if(!m) return;
+    const cel=[]; l.cells.forEach(c=>{ const x=c.x+(c.w||0)/2; let k=0,d=1e9; cen.forEach((v,i)=>{ const e=Math.abs(v-x); if(e<d){d=e;k=i;} }); cel[k]=cel[k]?cel[k]+" "+c.s:c.s; });
+    const it=impLinhaTab(m,cel); if(it) itens.push(it); });
+  return itens;
+}
+// fornecedor: o dos produtos já cadastrados que bateram, ou um fornecedor conhecido citado no nome do arquivo
+function fornPalpite(itens,arq){
+  const fs=new Set(itens.filter(i=>i.alvo!=="novo").map(i=>(ESTOQUE[+i.alvo]||{}).forn).filter(Boolean)); if(fs.size===1) return [...fs][0];
+  const a=semAcento(arq||"").toLowerCase(), conh=[...new Set(ESTOQUE.map(p=>p.forn).filter(Boolean))];
+  return conh.find(f=>{ const w=semAcento(f).toLowerCase().split(/[^a-z0-9]+/).find(x=>x.length>=4); return w&&a.includes(w); })||"—";
+}
+function notaTabela(itens,origem,arq){
+  const pc=itens.reduce((t,i)=>t+i.q,0), tot=itens.reduce((t,i)=>t+i.q*i.custo,0);
+  return {origem,tipo:"TAB",forn:fornPalpite(itens,arq),numero:"",chave:"",data:hojeISO(),itens,
+    nota:`Lido pelas colunas da tabela: ${itens.length} linha(s), ${pc} peça(s), ${brl(tot)} em custo. Confira o fornecedor, a data e os itens antes de dar entrada.`};
+}
+let _xlsx=null;
+function carregaXLSX(){
+  return _xlsx||(_xlsx=new Promise((ok,er)=>{ if(window.XLSX) return ok(window.XLSX);
+    const sc=document.createElement("script"); sc.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    sc.onload=()=>ok(window.XLSX); sc.onerror=()=>{ _xlsx=null; er(new Error("Não consegui carregar o leitor de planilhas. Verifique a internet.")); }; document.head.appendChild(sc); }));
+}
+async function lerPlanilha(f){
+  const X=await carregaXLSX(), wb=X.read(await f.arrayBuffer(),{type:"array"});
+  const itens=wb.SheetNames.flatMap(n=>lerTabelaLinhas(X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:""})));
+  if(!itens.length) throw new Error("Não achei na planilha a linha de títulos das colunas. Ela precisa ter pelo menos Descrição (ou Referência), Qtd. e Valor unit. (ou Total).");
+  return notaTabela(itens,"Planilha "+f.name,f.name);
+}
 /* ---- leitura de PDF (DANFE ou pedido do fornecedor) ---- */
 let _pdfjs=null;
 function carregaPdfJs(){
@@ -4914,13 +4984,13 @@ function impInicio(){
         <div class="hint">${esc(c.forn)} · ${fmtDate(c.data)} · ${c.itens.length} itens · ${c.pecas} peças · bruto ${brl(c.bruto)} − ${Math.round(c.desconto*100)}% = <b>${brl(c.final)}</b></div></div>
       <button class="btn" data-pend="${k}">Abrir conferência</button></div></div>`).join("")}
     <div class="grid2" style="margin-top:0;grid-template-columns:1fr 1fr">
-      <div class="card"><div class="card-h"><h3>XML, PDF ou fotos</h3><span class="hint">nota · PDF · fotos das etiquetas</span></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
+      <div class="card"><div class="card-h"><h3>XML, PDF, Excel ou fotos</h3><span class="hint">nota · PDF · planilha · fotos das etiquetas</span></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
         <label id="im_drop" class="infobox" style="align-items:center;text-align:center;padding:30px 16px;cursor:pointer;border-style:dashed;border-width:2px">
           <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14l3 3 3-3"/></svg>
-          <b>Clique para escolher o XML, PDF ou fotos</b><span class="hint">ou arraste o arquivo aqui</span>
-          <input type="file" id="im_file" accept=".xml,.pdf,text/xml,application/pdf,image/*" multiple hidden></label>
+          <b>Clique para escolher o XML, PDF, Excel ou fotos</b><span class="hint">ou arraste o arquivo aqui</span>
+          <input type="file" id="im_file" accept=".xml,.pdf,.xlsx,.xls,.csv,.ods,text/xml,application/pdf,image/*" multiple hidden></label>
         <div class="err" id="im_ferr" style="min-height:0"></div>
-        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML. De um PDF (nota, pedido, romaneio, orçamento) ou de uma foto, o sistema lê as linhas que têm preço. O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.<br><b>Fotos de etiquetas COLAB:</b> pode escolher várias fotos de uma vez. Cada etiqueta vira uma peça, com o mesmo código de barras e preço da etiqueta.
+        <div class="hint">O fornecedor, a data, os produtos, quantidades e custos saem direto do XML. De um PDF (nota, pedido, romaneio, orçamento) ou de uma foto, o sistema lê as linhas que têm preço. O preço de venda é calculado com markup ${fmtMk(IMP_MK)} sobre o custo, e você confere tudo antes de dar entrada.<br><b>Planilha Excel / CSV (ou PDF em tabela):</b> o sistema acha a linha de títulos (Referência, Cód. cor, Tam., Descrição, Cor, Qtd., Valor unit., Total) e pega cada campo pela coluna.<br><b>Fotos de etiquetas COLAB:</b> pode escolher várias fotos de uma vez. Cada etiqueta vira uma peça, com o mesmo código de barras e preço da etiqueta.
           <br><b>Etiqueta sem preço?</b> Escolha o PDF (ou XML) da nota <b>junto</b> com as fotos das etiquetas — ou abra o PDF e use "📷 Juntar fotos das etiquetas". O custo vem da nota e o código de barras vem da etiqueta.</div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Cupom fiscal sem XML</h3></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
@@ -4940,14 +5010,18 @@ function impInicio(){
   const abrir=async fs=>{ fs=[...(fs||[])]; if(!fs.length) return; const ferr=$("#im_ferr");
     const ehImg=x=>/^image\//.test(x.type)||/\.(jpe?g|png|webp|bmp|heic)$/i.test(x.name);
     const ehPdf=x=>/\.pdf$/i.test(x.name)||x.type==="application/pdf";
+    const ehPlan=x=>/\.(xlsx|xlsm|xls|csv|ods)$/i.test(x.name);
     const doc=fs.find(x=>!ehImg(x)), fotos=fs.filter(ehImg);
     const msg=t=>{ ferr.style.color="var(--muted)"; ferr.textContent=t; };
     const prog=(p,k,n)=>msg(n?`Lendo a imagem ${k} de ${n}… (a primeira vez demora um pouco)`:`Lendo a imagem… ${Math.round(p*100)}%`);
     const segue=nota=>guardAdmin(()=>{IMP=nota; viewImportar();},"A nota mostra custos de compra. Digite a senha do administrador para conferir e importar.");
     let nota=null;
     try{
-      if(doc&&ehPdf(doc)){ msg("Lendo o PDF…"); const buf=await doc.arrayBuffer(); const ls=await pdfLinhas(buf.slice(0));
-        try{ nota=lerPDF(ls); }catch(e){ nota=null; }
+      if(doc&&ehPlan(doc)){ msg("Lendo a planilha…"); nota=await lerPlanilha(doc); }
+      else if(doc&&ehPdf(doc)){ msg("Lendo o PDF…"); const buf=await doc.arrayBuffer(); const ls=await pdfLinhas(buf.slice(0));
+        const tab=lerTabelaPDF(ls);
+        if(tab.length) nota=notaTabela(tab,"PDF (tabela) "+doc.name,doc.name);
+        else try{ nota=lerPDF(ls); }catch(e){ nota=null; }
         if(!nota||ls.length<3){ msg("O PDF parece ser uma imagem — lendo o texto da imagem…");
           nota=lerPDF(await ocrLinhas(await pdfRender(buf.slice(0)),prog),"PDF escaneado (lido da imagem)"); } }
       else if(doc) nota=lerXML(await doc.text());
