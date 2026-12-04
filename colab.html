@@ -866,7 +866,7 @@ function viewVendas(){
       <tbody>${linhas.length?linhas.map(({v,d,c})=>{ if(d) return linhaDev(d); if(c) return linhaCanc(c); const podeDev=(v.itens||[]).length>0, jaDev=devDaVenda(v).reduce((s,x)=>s+x.qtd,0);
         return `<tr ${podeDev?`data-vdev="${VENDAS.indexOf(v)}" style="cursor:pointer" title="Clique para fazer a devolução / troca desta venda"`:""}>
         <td class="tnum" style="white-space:nowrap">${fmtDate(v.dataISO)}${v.hora?`<div class="hint">${v.hora}</div>`:""}
-          <div style="display:flex;flex-direction:column;gap:3px;margin-top:4px;align-items:flex-start">${podeDev?`<span class="chip" style="font-size:11px">↩ Devolver</span>`:""}${jaDev?"":`<button type="button" class="chip" data-vcan="${VENDAS.indexOf(v)}" style="font-size:11px;border:0;cursor:pointer;color:var(--crit)" title="Cancelar esta venda (senha do administrador)">✕ Cancelar</button>`}</div></td>
+          <div style="display:flex;flex-direction:column;gap:3px;margin-top:4px;align-items:flex-start">${podeDev?`<span class="chip" style="font-size:11px">↩ Devolver</span>`:""}${v.nova?`<button type="button" class="chip" data-vcup="${VENDAS.indexOf(v)}" style="font-size:11px;border:0;cursor:pointer" title="Imprimir o cupom desta venda">🧾 Cupom</button>`:""}${jaDev?"":`<button type="button" class="chip" data-vcan="${VENDAS.indexOf(v)}" style="font-size:11px;border:0;cursor:pointer;color:var(--crit)" title="Cancelar esta venda (senha do administrador)">✕ Cancelar</button>`}</div></td>
         <td style="min-width:220px">${jaDev?`<div class="hint" style="color:var(--crit);font-weight:700">↩ ${jaDev} peça(s) já devolvida(s)</div>`:""}${v.imp?`<span style="color:var(--muted);font-style:italic">${esc(v.desc)}</span> <span class="badge">importado</span>`:esc(v.desc)}${v.nova?`<div class="hint">baixou ${v.itens.reduce((s,i)=>s+i.qtd,0)} peça(s) do estoque</div>`:""}${v.vale?`<div class="hint" style="color:#0e8a8a">troca: ${brl(v.vale.valor)} em vale ${esc(v.vale.cod)} · compra de ${brl(v.valor+v.vale.valor)} · entrou ${brl(v.valor)}</div>`:""}${v.cli||v.cbUsado?`<div class="hint" style="color:#b8860b">${v.cli?`cliente: ${esc(v.cli.nome||"")} ${esc(telFmt(v.cli.tel))}`:""}${v.cbUsado?` · usou ${brl(v.cbUsado)} de cashback`:""}${v.cbGanho?` · ganhou ${brl(v.cbGanho)}`:""}</div>`:""}</td>
         <td><div style="display:flex;gap:4px;flex-wrap:wrap">${(v.cats||[]).map(c=>`<span class="badge" style="${c===VF.cat?"background:var(--accent-soft);color:var(--accent)":""}">${esc(c)}</span>`).join("")}</div></td>
         <td>${esc(v.vend)}</td>
@@ -885,6 +885,7 @@ function viewVendas(){
     $("#"+id).addEventListener("change",e=>{VF[k]=e.target.value;viewVendas();}));
   $("#f_clear").addEventListener("click",()=>{VF=novoVF();viewVendas();});
   $("#view").querySelectorAll("[data-vdev]").forEach(r=>r.addEventListener("click",e=>{ if(e.target.closest("a,button,input,select")) return; modalNovaDevolucao(VENDAS[+r.dataset.vdev]); }));
+  $("#view").querySelectorAll("[data-vcup]").forEach(b=>b.addEventListener("click",e=>{ e.stopPropagation(); imprimirCupom(VENDAS[+b.dataset.vcup]); }));
   $("#view").querySelectorAll("[data-vcan]").forEach(b=>b.addEventListener("click",e=>{ e.stopPropagation(); cancelarVenda(VENDAS[+b.dataset.vcan]); }));
 }
 
@@ -1994,8 +1995,9 @@ function viewPDV(){
       <button class="btn sm" id="v_abrecx" style="margin-left:auto">Abrir caixa</button></div>`}
     ${PDV.ultima?`<div class="infobox" style="margin-bottom:14px;background:var(--good-soft);border-color:transparent;flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap">
       <b style="color:var(--good)">✓ Venda registrada</b><span>${brl(PDV.ultima.valor)} · ${esc(payTxt(PDV.ultima))} ·${esc(PDV.ultima.vend)} · ${fmtDate(PDV.ultima.dataISO)}</span>
-      ${PDV.ultima.cli?`<button class="btn ghost sm" id="v_wa" style="margin-left:auto">💬 Mensagem no WhatsApp</button>`:""}
-      <button class="btn ghost sm" id="v_ver" style="${PDV.ultima.cli?"":"margin-left:auto"}">Ver em Vendas</button></div>`:""}
+      <button class="btn ghost sm" id="v_cupom" style="margin-left:auto">🧾 Imprimir cupom</button>
+      ${PDV.ultima.cli?`<button class="btn ghost sm" id="v_wa">💬 Mensagem no WhatsApp</button>`:""}
+      <button class="btn ghost sm" id="v_ver">Ver em Vendas</button>${isAdmin?`<button class="btn ghost sm" id="v_cupcfg" title="Nome, CNPJ, endereço e largura do papel">⚙ Dados do cupom</button>`:""}</div>`:""}
     <div class="grid2" style="margin-top:0;align-items:start">
       <div class="card"><div class="card-h"><h3>Produtos</h3><span class="hint">${cart.reduce((s,i)=>s+i.qtd,0)} peça(s)</span></div><div class="card-b" style="display:flex;flex-direction:column;gap:12px">
         <div class="scanbar">
@@ -2233,6 +2235,8 @@ function viewPDV(){
   drawCli();
   $("#v_abrecx")?.addEventListener("click",()=>modalAbrirCaixa(()=>$("#v_cxbar")?.remove()));
   $("#v_clear").addEventListener("click",()=>{PDV.cart=[];PDV.ultima=null;PDV.pref=null;viewPDV();}); // limpar também solta o pedido do site
+  $("#v_cupom")?.addEventListener("click",()=>imprimirCupom(PDV.ultima));
+  $("#v_cupcfg")?.addEventListener("click",()=>modalCupomCfg());
   $("#v_ver")?.addEventListener("click",()=>{current="vendas";renderNav();route();});
   $("#v_wa")?.addEventListener("click",()=>abrirAgradecimento(PDV.ultima));
   if(PDV.pref&&PDV.pref.pay) $("#v_pay").value=PDV.pref.pay; // veio do retorno de funcionário: já em desconto em folha
@@ -2293,11 +2297,14 @@ function viewPDV(){
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="cf_semcb" style="width:17px;height:17px">🚫 Não gerar cashback nesta venda</label>`:""}
       ${fin.cli&&pay!==PAG_FOLHA?`<label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="cf_wa" checked style="width:17px;height:17px">💬 Enviar agradecimento${fin.ganho||cashSaldo(fin.cli.tel)?" e o cashback":""} pelo WhatsApp</label>`:""}
       ${pay===PAG_FOLHA?`<div class="field"><label>Funcionário (desconto em folha) <span class="req">*</span></label><select class="inp" id="cf_func"><option value="">Selecione…</option>${USERS.filter(u=>u.ativo!==false).map(u=>`<option ${PDV.pref&&PDV.pref.func===u.name?"selected":""}>${esc(u.name)}</option>`).join("")}</select></div>`:""}
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="cf_cupom" ${cupomAuto()?"checked":""} style="width:17px;height:17px">🧾 Imprimir cupom</label>
       <div class="err" id="cf_err" style="min-height:0"></div>
       <div class="row"><button class="btn ghost" data-close>Voltar</button><button class="btn" id="cf_ok">${pay===PAG_FOLHA?"🔒 Confirmar (senha do administrador)":"Confirmar venda"}</button></div>`,"wide");
     setTimeout(()=>$("#cf_ok")?.focus(),30);
     $("#cf_semcb")?.addEventListener("change",e=>{ const t=$("#cf_cbtxt"); if(t){ t.style.textDecoration=e.target.checked?"line-through":""; t.style.opacity=e.target.checked?.5:1; } });
+    $("#cf_cupom").addEventListener("change",e=>localStorage.setItem("colab_cupom_auto",e.target.checked?"1":"0"));
     $("#cf_ok").addEventListener("click",()=>{
+      PDV.cupom=!!$("#cf_cupom")?.checked;
       // "não gerar cashback": a venda sai sem cashback para o cliente
       if($("#cf_semcb")?.checked){ fin.ganho=0; fin.semCb=true; }
       // venda para funcionário: escolhe quem e sempre pede a senha do administrador
@@ -2337,8 +2344,75 @@ function viewPDV(){
     if(ped){ v.pedidoSite=ped; const pe=(LOJA_PED||[]).find(x=>x.id===ped); if(pe) pe.status="vendido";
       Promise.resolve(lojaPublicar(true)).catch(()=>{}).finally(()=>lojaPedidoStatus(ped,"vendido",true)); }
     VENDAS.push(v); somaFaturamento(dataISO,valor,tipo,fr);
-    PDV={cart:[],ultima:v}; viewPDV(); toast(`Venda de ${brl(valor)} registrada.${fin.ganho?` Cliente ganhou ${brl(fin.ganho)} de cashback.`:" Estoque baixado."}`);
+    const cup=PDV.cupom; PDV={cart:[],ultima:v}; viewPDV(); if(cup) imprimirCupom(v); toast(`Venda de ${brl(valor)} registrada.${fin.ganho?` Cliente ganhou ${brl(fin.ganho)} de cashback.`:" Estoque baixado."}`);
   }
+}
+
+/* ---------------- CUPOM DA VENDA (não fiscal) — impressora térmica 80 mm ou 58 mm ----------------
+   Dados da loja ficam em CONFIG.cupom (o administrador edita em "Dados do cupom"). */
+const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"",end:"Chapecó · SC",tel:"",insta:"",rodape:"Trocas em até 30 dias com este cupom e a etiqueta na peça.",larg:80};
+const cupomCfg=()=>({...CUPOM_PADRAO,...(CONFIG.cupom||{})});
+const cupomAuto=()=>localStorage.getItem("colab_cupom_auto")!=="0";
+function cupomHTML(v){
+  const c=cupomCfg(), e=x=>esc(String(x??"")), n=x=>brl(+x||0);
+  const its=(v.itens||[]).map(i=>{ const p=ESTOQUE.find(x=>x.sku===i.sku)||{};
+    const nome=i.nome||[p.nome,p.cor,p.tam].filter(Boolean).join(" ")||i.sku||"Item";
+    return `<div class="it"><div class="nm">${e(nome)}</div><div class="ln"><span>${i.qtd} x ${n(i.preco)}${p.sku||i.sku?` <small>${e(i.sku||p.sku)}</small>`:""}</span><b>${n(i.qtd*i.preco)}</b></div></div>`; }).join("");
+  const sub=(v.itens||[]).reduce((t,i)=>t+i.qtd*i.preco,0);
+  const lin=(a,b,cl="")=>`<div class="ln ${cl}"><span>${a}</span><span>${b}</span></div>`;
+  const pags=Array.isArray(v.pags)&&v.pags.length?v.pags:[{pay:v.pay,valor:v.valor}];
+  return `<div class="cup">
+    <div class="c"><div class="loja">${e(c.nome)}</div>${c.sub?`<div>${e(c.sub)}</div>`:""}${c.cnpj?`<div>CNPJ ${e(c.cnpj)}</div>`:""}${c.end?`<div>${e(c.end)}</div>`:""}${c.tel||c.insta?`<div>${[c.tel,c.insta].filter(Boolean).map(e).join(" · ")}</div>`:""}</div>
+    <div class="tr"></div>
+    <div class="c b">CUPOM NÃO FISCAL</div>
+    ${lin(`Venda nº ${v.id}`,`${fmtDate(v.dataISO)}${v.hora?" "+e(v.hora):""}`)}
+    ${lin("Vendedor(a)",e(v.vend||"—"))}
+    ${v.cli?lin("Cliente",e(v.cli.nome||telFmt(v.cli.tel))):""}${v.cli&&v.cli.tel?lin("Telefone",e(telFmt(v.cli.tel))):""}
+    <div class="tr"></div>
+    ${its||`<div>${e(v.desc)}</div>`}
+    <div class="tr"></div>
+    ${lin(`Subtotal (${(v.itens||[]).reduce((t,i)=>t+i.qtd,0)} peça(s))`,n(sub))}
+    ${+v.desconto>0?lin("Desconto","− "+n(v.desconto)):""}
+    ${+v.frete>0?lin("Frete","+ "+n(v.frete)):""}
+    ${v.vale?lin(`Vale-troca ${e(v.vale.cod||"")}`,"− "+n(v.vale.valor)):""}
+    ${+v.cbUsado>0?lin("Cashback usado","− "+n(v.cbUsado)):""}
+    ${lin("TOTAL",n(v.valor),"tot")}
+    ${pags.map(x=>lin(e(x.pay),n(x.valor))).join("")}
+    ${v.func?lin("Desconto em folha",e(v.func)):""}
+    ${+v.cbGanho>0?`<div class="tr"></div><div class="c">Você ganhou <b>${n(v.cbGanho)}</b> de cashback<br>para usar até ${fmtDate(somaDiasISO(v.dataISO,CONFIG.cashDias))}</div>`:""}
+    <div class="tr"></div>
+    ${c.rodape?`<div class="c">${e(c.rodape)}</div>`:""}
+    <div class="c b" style="margin-top:6px">Obrigado pela preferência!</div>
+    <div class="c pq">Não é documento fiscal</div>
+  </div>`;
+}
+function imprimirCupom(v){
+  if(!v) return;
+  const c=cupomCfg(), w=+c.larg===58?58:80, iw=w===58?48:72;
+  const fr=document.createElement("iframe"); fr.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0"; document.body.appendChild(fr);
+  const d=fr.contentWindow.document; d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><title>Cupom venda ${v.id}</title><style>
+    @page{size:${w}mm auto;margin:0}
+    *{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}
+    .cup{width:${iw}mm;margin:0 auto;padding:3mm 0 6mm;font:${w===58?"10.5px":"12px"}/1.3 "Courier New",Consolas,monospace}
+    .c{text-align:center}.b{font-weight:700}.loja{font-size:1.7em;font-weight:900;letter-spacing:.12em}
+    .tr{border-top:1px dashed #000;margin:5px 0}
+    .ln{display:flex;justify-content:space-between;gap:6px}.ln span:last-child,.ln b{white-space:nowrap;text-align:right}
+    .it{margin:3px 0}.nm{font-weight:700;word-break:break-word}small{font-size:.85em}
+    .tot{font-size:1.35em;font-weight:900;margin:4px 0}.pq{font-size:.85em;margin-top:4px}
+  </style></head><body>${cupomHTML(v)}</body></html>`); d.close();
+  setTimeout(()=>{ fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(()=>fr.remove(),1500); },200);
+}
+function modalCupomCfg(onOk){
+  const c=cupomCfg(), f=(id,l,ph="")=>`<div class="field"><label>${l}</label><input class="inp" id="cc_${id}" value="${esc(c[id]||"")}" placeholder="${ph}"></div>`;
+  modal(`<h3>Dados do cupom</h3><p class="sub">Aparecem no topo e no rodapé do cupom impresso na venda.</p>
+    <div class="g g2">${f("nome","Nome da loja")}${f("sub","Frase abaixo do nome")}</div>
+    <div class="g g2">${f("cnpj","CNPJ","00.000.000/0000-00")}${f("tel","Telefone / WhatsApp","(49) 9 9999-9999")}</div>
+    <div class="g g2">${f("end","Endereço","Rua, nº · Bairro · Chapecó/SC")}${f("insta","Instagram","@colab")}</div>
+    ${f("rodape","Mensagem do rodapé")}
+    <div class="field"><label>Largura do papel</label><select class="inp" id="cc_larg"><option value="80" ${+c.larg!==58?"selected":""}>80 mm (padrão)</option><option value="58" ${+c.larg===58?"selected":""}>58 mm (bobina estreita)</option></select></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="cc_ok">Salvar</button></div>`);
+  $("#cc_ok").addEventListener("click",()=>{ const n={}; ["nome","sub","cnpj","tel","end","insta","rodape"].forEach(k=>n[k]=$("#cc_"+k).value.trim()); n.larg=+$("#cc_larg").value;
+    if(!n.nome) n.nome=CUPOM_PADRAO.nome; CONFIG={...CONFIG,cupom:n}; closeModal(); toast("Dados do cupom salvos."); onOk&&onOk(); });
 }
 
 /* ---------------- DESCONTO EM FOLHA (vendas para funcionários) ----------------
