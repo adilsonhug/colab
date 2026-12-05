@@ -2365,7 +2365,7 @@ function cupomHTML(v,qr=""){
   return `<div class="cup">
     <div class="c"><div class="loja">${e(c.nome)}</div>${c.sub?`<div>${e(c.sub)}</div>`:""}${c.cnpj?`<div>CNPJ ${e(c.cnpj)}</div>`:""}${c.end?`<div>${e(c.end)}</div>`:""}${c.tel||c.insta?`<div>${[c.tel,c.insta].filter(Boolean).map(e).join(" · ")}</div>`:""}</div>
     <div class="tr"></div>
-    <div class="c b">CUPOM NÃO FISCAL</div>
+    <div class="c b">CUPOM</div>
     ${lin(`Venda nº ${v.id}`,`${fmtDate(v.dataISO)}${v.hora?" "+e(v.hora):""}`)}
     ${lin("Vendedor(a)",e(v.vend||"—"))}
     ${v.cli?lin("Cliente",e(v.cli.nome||telFmt(v.cli.tel))):""}${v.cli&&v.cli.tel?lin("Telefone",e(telFmt(v.cli.tel))):""}
