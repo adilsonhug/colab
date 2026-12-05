@@ -2379,12 +2379,24 @@ function cupomHTML(v){
     ${lin("TOTAL",n(v.valor),"tot")}
     ${pags.map(x=>lin(e(x.pay),n(x.valor))).join("")}
     ${v.func?lin("Desconto em folha",e(v.func)):""}
-    ${+v.cbGanho>0?`<div class="tr"></div><div class="c">Você ganhou <b>${n(v.cbGanho)}</b> de cashback<br>para usar até ${fmtDate(somaDiasISO(v.dataISO,CONFIG.cashDias))}</div>`:""}
+    ${cupomCash(v)}
     <div class="tr"></div>
     ${c.rodape?`<div class="c">${e(c.rodape)}</div>`:""}
     <div class="c b" style="margin-top:6px">Obrigado pela preferência!</div>
     <div class="c pq">Não é documento fiscal</div>
   </div>`;
+}
+// bloco de cashback: o que ganhou nesta compra + saldo total do cliente hoje (e o que vence primeiro)
+function cupomCash(v){
+  const n=x=>brl(+x||0), tel=v.cli&&v.cli.tel; if(!tel&&!(+v.cbGanho>0)) return "";
+  const disp=tel?cashDisp(tel).slice().sort((a,b)=>a.validade.localeCompare(b.validade)):[], saldo=tel?cashSaldo(tel):0;
+  if(!(+v.cbGanho>0)&&!(saldo>0)) return "";
+  const prox=disp[0], venceJunto=prox?+disp.filter(c=>c.validade===prox.validade).reduce((t,c)=>t+c.saldo,0).toFixed(2):0;
+  return `<div class="tr"></div><div class="c b">CASHBACK</div>
+    ${+v.cbGanho>0?`<div class="ln"><span>Ganho nesta compra</span><span>${n(v.cbGanho)}</span></div>`:""}
+    ${tel?`<div class="ln b"><span>Saldo em ${fmtDate(hojeISO())}</span><span>${n(saldo)}</span></div>`:""}
+    ${prox?`<div class="c pq">${venceJunto<saldo?`${n(venceJunto)} vence em ${fmtDate(prox.validade)}`:`Use até ${fmtDate(prox.validade)}`}</div>`:""}
+    ${saldo>0?`<div class="c pq">Use seu saldo na próxima compra!</div>`:""}`;
 }
 function imprimirCupom(v){
   if(!v) return;
