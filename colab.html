@@ -2350,7 +2350,7 @@ function viewPDV(){
 
 /* ---------------- CUPOM DA VENDA (não fiscal) — impressora térmica 80 mm ou 58 mm ----------------
    Dados da loja ficam em CONFIG.cupom (o administrador edita em "Dados do cupom"). */
-const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"68.537.848/0001-98",end:"Chapecó · SC",tel:"",insta:"@zero1clothing",rodape:"Trocas em até 30 dias com este cupom e a etiqueta na peça.",larg:80};
+const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"68.537.848/0001-98",end:"Chapecó · SC",tel:"",insta:"@zero1clothing",rodape:"Trocas em até 30 dias com este cupom e a etiqueta na peça.",rodapeOnline:"Trocas em até 7 dias (válido para compras online).",larg:80};
 const cupomCfg=()=>{ const c={...CUPOM_PADRAO,...(CONFIG.cupom||{})}; if(!String(c.cnpj||"").trim()) c.cnpj=CUPOM_PADRAO.cnpj; if(!String(c.insta||"").trim()) c.insta=CUPOM_PADRAO.insta; return c; };
 const instaUser=c=>String(c.insta||"").trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i,"").replace(/^@/,"").replace(/[\/?#].*$/,"");
 const cupomAuto=()=>localStorage.getItem("colab_cupom_auto")!=="0";
@@ -2382,10 +2382,9 @@ function cupomHTML(v,qr=""){
     ${v.func?lin("Desconto em folha",e(v.func)):""}
     ${cupomCash(v)}
     <div class="tr"></div>
-    ${c.rodape?`<div class="c">${e(c.rodape)}</div>`:""}
+    ${(()=>{ const r=v.tipo==="Online"?(c.rodapeOnline||c.rodape):c.rodape; return r?`<div class="c">${e(r)}</div>`:""; })()}
     ${qr?`<div class="tr"></div><div class="c b">Siga a gente no Instagram</div><div class="qr">${qr}</div><div class="c b">@${e(instaUser(c))}</div>`:""}
     <div class="c b" style="margin-top:6px">Obrigado pela preferência!</div>
-    <div class="c pq">Não é documento fiscal</div>
   </div>`;
 }
 // bloco de cashback: o que ganhou nesta compra + saldo total do cliente hoje (e o que vence primeiro)
@@ -2428,10 +2427,11 @@ function modalCupomCfg(onOk){
     <div class="g g2">${f("nome","Nome da loja")}${f("sub","Frase abaixo do nome")}</div>
     <div class="g g2">${f("cnpj","CNPJ","00.000.000/0000-00")}${f("tel","Telefone / WhatsApp","(49) 9 9999-9999")}</div>
     <div class="g g2">${f("end","Endereço","Rua, nº · Bairro · Chapecó/SC")}${f("insta","Instagram","@colab")}</div>
-    ${f("rodape","Mensagem do rodapé")}
+    ${f("rodape","Rodapé — venda na loja física")}
+    ${f("rodapeOnline","Rodapé — venda online")}
     <div class="field"><label>Largura do papel</label><select class="inp" id="cc_larg"><option value="80" ${+c.larg!==58?"selected":""}>80 mm (padrão)</option><option value="58" ${+c.larg===58?"selected":""}>58 mm (bobina estreita)</option></select></div>
     <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="cc_ok">Salvar</button></div>`);
-  $("#cc_ok").addEventListener("click",()=>{ const n={}; ["nome","sub","cnpj","tel","end","insta","rodape"].forEach(k=>n[k]=$("#cc_"+k).value.trim()); n.larg=+$("#cc_larg").value;
+  $("#cc_ok").addEventListener("click",()=>{ const n={}; ["nome","sub","cnpj","tel","end","insta","rodape","rodapeOnline"].forEach(k=>n[k]=$("#cc_"+k).value.trim()); n.larg=+$("#cc_larg").value;
     if(!n.nome) n.nome=CUPOM_PADRAO.nome; CONFIG={...CONFIG,cupom:n}; closeModal(); toast("Dados do cupom salvos."); onOk&&onOk(); });
 }
 
