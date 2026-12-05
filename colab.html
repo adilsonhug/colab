@@ -2350,8 +2350,8 @@ function viewPDV(){
 
 /* ---------------- CUPOM DA VENDA (não fiscal) — impressora térmica 80 mm ou 58 mm ----------------
    Dados da loja ficam em CONFIG.cupom (o administrador edita em "Dados do cupom"). */
-const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"",end:"Chapecó · SC",tel:"",insta:"",rodape:"Trocas em até 30 dias com este cupom e a etiqueta na peça.",larg:80};
-const cupomCfg=()=>({...CUPOM_PADRAO,...(CONFIG.cupom||{})});
+const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"68.537.848/0001-98",end:"Chapecó · SC",tel:"",insta:"",rodape:"Trocas em até 30 dias com este cupom e a etiqueta na peça.",larg:80};
+const cupomCfg=()=>{ const c={...CUPOM_PADRAO,...(CONFIG.cupom||{})}; if(!String(c.cnpj||"").trim()) c.cnpj=CUPOM_PADRAO.cnpj; return c; };
 const cupomAuto=()=>localStorage.getItem("colab_cupom_auto")!=="0";
 function cupomHTML(v){
   const c=cupomCfg(), e=x=>esc(String(x??"")), n=x=>brl(+x||0);
