@@ -2350,10 +2350,11 @@ function viewPDV(){
 
 /* ---------------- CUPOM DA VENDA (não fiscal) — impressora térmica 80 mm ou 58 mm ----------------
    Dados da loja ficam em CONFIG.cupom (o administrador edita em "Dados do cupom"). */
-const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"68.537.848/0001-98",end:"Chapecó · SC",tel:"",insta:"",rodape:"Trocas em até 30 dias com este cupom e a etiqueta na peça.",larg:80};
-const cupomCfg=()=>{ const c={...CUPOM_PADRAO,...(CONFIG.cupom||{})}; if(!String(c.cnpj||"").trim()) c.cnpj=CUPOM_PADRAO.cnpj; return c; };
+const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"68.537.848/0001-98",end:"Chapecó · SC",tel:"",insta:"@zero1clothing",rodape:"Trocas em até 30 dias com este cupom e a etiqueta na peça.",larg:80};
+const cupomCfg=()=>{ const c={...CUPOM_PADRAO,...(CONFIG.cupom||{})}; if(!String(c.cnpj||"").trim()) c.cnpj=CUPOM_PADRAO.cnpj; if(!String(c.insta||"").trim()) c.insta=CUPOM_PADRAO.insta; return c; };
+const instaUser=c=>String(c.insta||"").trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i,"").replace(/^@/,"").replace(/[\/?#].*$/,"");
 const cupomAuto=()=>localStorage.getItem("colab_cupom_auto")!=="0";
-function cupomHTML(v){
+function cupomHTML(v,qr=""){
   const c=cupomCfg(), e=x=>esc(String(x??"")), n=x=>brl(+x||0);
   const its=(v.itens||[]).map(i=>{ const p=ESTOQUE.find(x=>x.sku===i.sku)||{};
     const nome=i.nome||[p.nome,p.cor,p.tam].filter(Boolean).join(" ")||i.sku||"Item";
@@ -2382,6 +2383,7 @@ function cupomHTML(v){
     ${cupomCash(v)}
     <div class="tr"></div>
     ${c.rodape?`<div class="c">${e(c.rodape)}</div>`:""}
+    ${qr?`<div class="tr"></div><div class="c b">Siga a gente no Instagram</div><div class="qr">${qr}</div><div class="c b">@${e(instaUser(c))}</div>`:""}
     <div class="c b" style="margin-top:6px">Obrigado pela preferência!</div>
     <div class="c pq">Não é documento fiscal</div>
   </div>`;
@@ -2398,9 +2400,14 @@ function cupomCash(v){
     ${prox?`<div class="c pq">${venceJunto<saldo?`${n(venceJunto)} vence em ${fmtDate(prox.validade)}`:`Use até ${fmtDate(prox.validade)}`}</div>`:""}
     ${saldo>0?`<div class="c pq">Use seu saldo na próxima compra!</div>`:""}`;
 }
-function imprimirCupom(v){
+// QR Code do Instagram (se a biblioteca não carregar, o cupom sai sem o QR)
+async function cupomQR(c){
+  const u=instaUser(c); if(!u) return "";
+  try{ const q=(await carregaQR())(0,"M"); q.addData("https://instagram.com/"+u); q.make(); return q.createSvgTag(4,0); }catch(e){ return ""; }
+}
+async function imprimirCupom(v){
   if(!v) return;
-  const c=cupomCfg(), w=+c.larg===58?58:80, iw=w===58?48:72;
+  const c=cupomCfg(), w=+c.larg===58?58:80, iw=w===58?48:72, qr=await cupomQR(c);
   const fr=document.createElement("iframe"); fr.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0"; document.body.appendChild(fr);
   const d=fr.contentWindow.document; d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><title>Cupom venda ${v.id}</title><style>
     @page{size:${w}mm auto;margin:0}
@@ -2411,7 +2418,8 @@ function imprimirCupom(v){
     .ln{display:flex;justify-content:space-between;gap:6px}.ln span:last-child,.ln b{white-space:nowrap;text-align:right}
     .it{margin:3px 0}.nm{font-weight:700;word-break:break-word}small{font-size:.85em}
     .tot{font-size:1.35em;font-weight:900;margin:4px 0}.pq{font-size:.85em;margin-top:4px}
-  </style></head><body>${cupomHTML(v)}</body></html>`); d.close();
+    .qr{display:flex;justify-content:center;margin:4px 0}.qr svg{width:${w===58?26:32}mm;height:${w===58?26:32}mm}
+  </style></head><body>${cupomHTML(v,qr)}</body></html>`); d.close();
   setTimeout(()=>{ fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(()=>fr.remove(),1500); },200);
 }
 function modalCupomCfg(onOk){
