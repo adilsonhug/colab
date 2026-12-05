@@ -2417,7 +2417,7 @@ async function imprimirCupom(v){
     .ln{display:flex;justify-content:space-between;gap:6px}.ln span:last-child,.ln b{white-space:nowrap;text-align:right}
     .it{margin:3px 0}.nm{font-weight:700;word-break:break-word}small{font-size:.85em}
     .tot{font-size:1.35em;font-weight:900;margin:4px 0}.pq{font-size:.85em;margin-top:4px}
-    .qr{display:flex;justify-content:center;margin:4px 0}.qr svg{width:${w===58?26:32}mm;height:${w===58?26:32}mm}
+    .qr{display:flex;justify-content:center;margin:4px 0}.qr svg{width:${w===58?21:25}mm;height:${w===58?21:25}mm}
   </style></head><body>${cupomHTML(v,qr)}</body></html>`); d.close();
   setTimeout(()=>{ fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(()=>fr.remove(),1500); },200);
 }
