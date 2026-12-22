@@ -1799,7 +1799,7 @@ function modalFaixas(){
   });
 }
 /* ---------------- METAS (a partir de dezembro/2026) ----------------
-   Cada vendedor tem a sua meta: passou de R$ 30.000 no mês (sem frete), ganha o valor fixo do degrau atingido
+   Cada vendedor tem a sua meta (com um vendedor só, toda a venda da loja conta para ele): passou de R$ 30.000 no mês (sem frete), ganha o valor fixo do degrau atingido
    (5% do que passou de 30 mil). + prêmio quando a LOJA bate a meta dela + prêmio do melhor vendedor (só com 2 ou mais).
    Quem está em "% fixo" fica como antes: % sobre o total da loja. Meses anteriores continuam na tabela antiga. */
 const METAS_INICIO="2026-12";
@@ -1807,7 +1807,15 @@ const METAS_PADRAO={piso:30000,faixas:[[35000,250],[40000,500],[45000,750],[5000
   sal:2800,metaLoja:35000,premioLoja:450,premioMelhor:200,ferias:10};
 const metasCfg=()=>{ const c={...METAS_PADRAO,...(CONFIG.metas||{})}; c.faixas=c.faixas.slice().sort((a,b)=>a.de-b.de); return c; };
 const mesDeMetas=f=>`${f.ano}-${f.mes}`>=METAS_INICIO;
-const planoMetas=u=>u.plano?u.plano==="metas":u.role!=="admin"; // vendedor entra nas metas; administrador só se for escolhido
+/* quem participa: "metas", "fixo" (% sobre a loja) ou "nao" (não ganha). Fica guardado por mês em u.planos {"2026-12":"metas"}:
+   vale do mês escolhido em diante, sem mexer nos anteriores. Sem escolha, só o Oliver participa (hoje é o único vendedor). */
+const ymAgora=()=>hojeISO().slice(0,7);
+function planoDe(u,ym=ymAgora()){
+  const k=Object.keys(u.planos||{}).filter(x=>x<=ym).sort().pop();
+  return k?u.planos[k]:u.plano||(/^oliver\b/.test(semAcento(u.name).trim().toLowerCase())?"metas":"nao");
+}
+const planoMetas=(u,ym)=>planoDe(u,ym)==="metas";
+const vendsMetas=f=>USERS.filter(u=>planoMetas(u,`${f.ano}-${f.mes}`)&&(u.ativo||vendasMes(f,u.name).base>0));
 const salarioDe=u=>u.sal==null?metasCfg().sal:+u.sal||0;
 function degrauDe(base){
   const c=metasCfg(); let atual=null; c.faixas.forEach(x=>{ if(base>=x.de) atual=x; });
@@ -1815,24 +1823,26 @@ function degrauDe(base){
 }
 // mais vendeu no mês entre os vendedores ativos das metas; empate: todos os empatados ganham
 function melhoresVend(f){
-  const l=USERS.filter(u=>u.ativo&&planoMetas(u)).map(u=>({id:u.id,base:vendasMes(f,u.name).base}));
+  const l=vendsMetas(f).filter(u=>u.ativo).map(u=>({id:u.id,base:vendasMes(f,u.name).base}));
   const max=Math.max(0,...l.map(x=>x.base));
   return l.length>1&&max>0?l.filter(x=>x.base===max).map(x=>x.id):[];
 }
 function ganhosDe(u,f){
   const c=metasCfg(), ind=vendasMes(f,u.name), grupo=vendasMes(f,"");
-  if(!planoMetas(u)){ const pct=+u.com||0, com=+(grupo.base*pct/100).toFixed(2); return {...ind,grupo,metas:false,pct,com,loja:0,melhor:0,sal:0,valor:com,total:com}; }
-  const dg=degrauDe(ind.base), com=dg.valor;
+  const plano=planoDe(u,`${f.ano}-${f.mes}`);
+  if(plano!=="metas"){ const pct=plano==="fixo"?+u.com||0:0, com=+(grupo.base*pct/100).toFixed(2); return {...ind,grupo,plano,metas:false,meta:ind.base,pct,com,loja:0,melhor:0,sal:0,valor:com,total:com}; }
+  // um vendedor só: todas as vendas da loja contam para ele; com 2 ou mais, cada um conta as suas
+  const unico=vendsMetas(f).length===1, meta=unico?grupo.base:ind.base, dg=degrauDe(meta), com=dg.valor;
   const loja=u.ativo&&grupo.base>=c.metaLoja?c.premioLoja:0, melhor=melhoresVend(f).includes(u.id)?c.premioMelhor:0, sal=u.ativo?salarioDe(u):0;
   const valor=+(com+loja+melhor).toFixed(2);
-  return {...ind,grupo,metas:true,dg,com,loja,melhor,sal,valor,total:+(sal+valor).toFixed(2)};
+  return {...ind,grupo,plano,metas:true,unico,meta,dg,com,loja,melhor,sal,valor,total:+(sal+valor).toFixed(2)};
 }
 function modalMetas(){
   const adm=podeEditarCom(), c=metasCfg(); let fs=c.faixas.map(x=>({...x}));
   const val=n=>(+n||0).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
   if(!adm){
     modal(`<h3>Tabela de metas</h3>
-      <div class="hint">Vale a venda de cada vendedor no mês, sem frete. Conta o degrau atingido. Meta: ${brl(c.piso)}.</div>
+      <div class="hint">Vale a venda de cada vendedor no mês, sem frete (com um vendedor só, toda a loja). Conta o degrau atingido. Meta: ${brl(c.piso)}.</div>
       <div class="tw" style="max-height:45vh;overflow:auto"><table style="min-width:0"><thead><tr><th>Venda no mês a partir de</th><th class="num">Comissão</th></tr></thead>
         <tbody><tr><td class="tnum">${brl(c.piso)}</td><td class="num"><b>META</b></td></tr>${fs.map(x=>`<tr><td class="tnum">${brl(x.de)}</td><td class="num tnum"><b>${brl(x.valor)}</b></td></tr>`).join("")}</tbody></table></div>
       <div class="infobox"><span>🏪 Loja bateu ${brl(c.metaLoja)}: <b>+ ${brl(c.premioLoja)}</b></span><span>🏆 Melhor vendedor do mês (com 2 ou mais): <b>+ ${brl(c.premioMelhor)}</b></span>${c.ferias?`<span>🏖️ Férias remuneradas de <b>${n0(c.ferias)} dias</b></span>`:""}</div>
@@ -1841,7 +1851,7 @@ function modalMetas(){
   }
   const campo=(id,rot,v)=>`<div class="field"><label>${rot}</label><input class="inp" id="${id}" inputmode="decimal" value="${v}" style="text-align:right"></div>`;
   modal(`<h3>Tabela de metas</h3>
-    <div class="hint">Vale a venda de cada vendedor no mês, sem frete. Conta só o degrau atingido. Vale de dezembro/2026 em diante.</div>
+    <div class="hint">Vale a venda de cada vendedor no mês, sem frete (com um vendedor só, toda a loja). Conta só o degrau atingido. Vale de dezembro/2026 em diante.</div>
     <div class="formrow">${campo("mt_piso","Meta do vendedor (R$)",val(c.piso))}${campo("mt_sal","Salário padrão (R$)",val(c.sal))}</div>
     <div class="formrow">${campo("mt_mloja","Meta da loja (R$)",val(c.metaLoja))}${campo("mt_ploja","Prêmio meta da loja (R$)",val(c.premioLoja))}</div>
     <div class="formrow">${campo("mt_pmelhor","Prêmio melhor vendedor (R$)",val(c.premioMelhor))}${campo("mt_ferias","Férias remuneradas (dias)",n0(c.ferias))}</div>
@@ -1874,12 +1884,12 @@ function modalMetas(){
 }
 // barra de progresso até o próximo degrau (ou até a meta da loja)
 const barraMeta=(v,alvo)=>`<div style="height:7px;border-radius:9px;background:var(--border);overflow:hidden;margin-top:5px"><div style="height:100%;width:${Math.max(0,Math.min(100,alvo?v/alvo*100:100)).toFixed(1)}%;background:var(--good);border-radius:9px"></div></div>`;
-const faltaMeta=g=>g.dg.prox?`faltam ${brl(g.dg.prox.de-g.base)} para ganhar ${brl(g.dg.prox.valor)}`:"último degrau atingido";
+const faltaMeta=g=>g.dg.prox?`faltam ${brl(g.dg.prox.de-g.meta)} para ganhar ${brl(g.dg.prox.valor)}`:"último degrau atingido";
 function metasHTML(nomeMes){ // quadro do mês: todos veem venda, comissão e prêmios; salário e total só o Adilson e o próprio vendedor
   const adm=podeEditarCom(), c=metasCfg(), G=vendasMes(CMF,""), atual=`${CMF.ano}-${CMF.mes}`===hojeISO().slice(0,7);
-  const l=USERS.filter(u=>u.ativo||vendasMes(CMF,u.name).base>0).map(u=>({u,g:ganhosDe(u,CMF)})).sort((a,b)=>(b.g.metas-a.g.metas)||(b.g.base-a.g.base));
+  const l=USERS.filter(u=>u.ativo||vendasMes(CMF,u.name).base>0).map(u=>({u,g:ganhosDe(u,CMF)})).sort((a,b)=>(b.g.metas-a.g.metas)||(b.g.meta-a.g.meta));
   const soma=k=>+l.reduce((s,x)=>s+x.g[k],0).toFixed(2), semVend=+(G.base-soma("base")).toFixed(2);
-  const bateu=G.base>=c.metaLoja, campeao=l.filter(x=>x.g.melhor).map(x=>x.u.name), nMetas=l.filter(x=>x.u.ativo&&x.g.metas).length;
+  const bateu=G.base>=c.metaLoja, campeao=l.filter(x=>x.g.melhor).map(x=>x.u.name), nMetas=vendsMetas(CMF).length;
   const traco='<span class="hint">—</span>';
   return `<div class="tiles" style="margin-bottom:14px">
       <div class="tile"><div class="lbl">🏪 Meta da loja</div><div class="val tnum">${brl(G.base)}</div><div class="hint">${bateu?`✓ meta de ${brl(c.metaLoja)} batida: + ${brl(c.premioLoja)} para cada vendedor`:`faltam ${brl(c.metaLoja-G.base)} para ${brl(c.metaLoja)}`}${barraMeta(G.base,c.metaLoja)}</div></div>
@@ -1890,19 +1900,19 @@ function metasHTML(nomeMes){ // quadro do mês: todos veem venda, comissão e pr
       <div class="card-b pad0"><div class="tw"><table>
         <thead><tr><th>Vendedor</th><th class="num">Venda no mês (sem frete)</th><th class="num">Comissão</th><th class="num">Meta da loja</th><th class="num">Melhor vendedor</th><th class="num">Salário</th><th class="num">Total</th></tr></thead>
         <tbody>${l.map(({u,g})=>{ const ve=adm||u.id===SESSION.id; return `<tr><td><b>${esc(u.name)}</b><div class="hint">${esc(u.desc)}</div>
-            ${adm?`<select class="inp" data-plano="${u.id}" style="width:auto;padding:5px 8px;margin-top:4px"><option value="metas" ${g.metas?"selected":""}>Metas</option><option value="fixo" ${g.metas?"":"selected"}>% fixo</option></select>`:""}</td>
-          <td class="num tnum">${brl(g.base)}<div class="hint">${g.n} venda(s)${g.metas?` · ${faltaMeta(g)}`:""}${g.metas?barraMeta(g.base,g.dg.prox?.de):""}</div></td>
-          <td class="num tnum"><b>${brl(g.com)}</b><div class="hint">${g.metas?(g.dg.de?`degrau de ${brl(g.dg.de)}`:g.base>=c.piso?"meta batida, falta o 1º degrau":`abaixo da meta de ${brl(c.piso)}`)
+            ${adm?`<select class="inp" data-plano="${u.id}" style="width:auto;padding:5px 8px;margin-top:4px"><option value="metas" ${g.metas?"selected":""}>Metas</option><option value="fixo" ${g.plano==="fixo"?"selected":""}>% fixo</option><option value="nao" ${g.plano==="nao"?"selected":""}>Não ganha</option></select>`:""}</td>
+          <td class="num tnum">${brl(g.meta)}<div class="hint">${g.unico?`todas as vendas da loja (${brl(g.base)} no nome de ${esc(u.name)})`:`${g.n} venda(s)`}${g.metas?` · ${faltaMeta(g)}`:""}${g.metas?barraMeta(g.meta,g.dg.prox?.de):""}</div></td>
+          <td class="num tnum">${g.plano==="nao"?traco:`<b>${brl(g.com)}</b>`}<div class="hint">${g.plano==="nao"?"não ganha":g.metas?(g.dg.de?`degrau de ${brl(g.dg.de)}`:g.meta>=c.piso?"meta batida, falta o 1º degrau":`abaixo da meta de ${brl(c.piso)}`)
             :adm?`<input class="inp cnt" type="number" step="0.1" min="0" data-com="${u.id}" value="${u.com||0}" style="width:70px"> % da loja`:`${pctTxt(g.pct)} do total da loja`}</div></td>
           <td class="num tnum">${g.loja?brl(g.loja):traco}</td><td class="num tnum">${g.melhor?brl(g.melhor):traco}</td>
           <td class="num tnum">${!g.metas||!ve?traco:adm&&u.ativo?`<input class="inp" data-sal="${u.id}" inputmode="decimal" value="${g.sal.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})}" style="width:100px;text-align:right">`:brl(g.sal)}</td>
-          <td class="num tnum" style="font-weight:800">${ve?brl(g.total):brl(g.valor)}${ve?"":`<div class="hint" style="font-weight:500">sem o salário</div>`}</td></tr>`;}).join("")}</tbody>
+          <td class="num tnum" style="font-weight:800">${g.plano==="nao"?traco:ve?brl(g.total):brl(g.valor)}${ve||g.plano!=="metas"?"":`<div class="hint" style="font-weight:500">sem o salário</div>`}</td></tr>`;}).join("")}</tbody>
         <tfoot><tr style="background:var(--accent-soft)"><td><b>LOJA</b></td>
           <td class="num tnum"><b>${brl(G.base)}</b><div class="hint">${G.n} venda(s)${semVend>0.009?` · ${brl(semVend)} sem vendedor na lista`:""}</div></td>
           <td class="num tnum"><b>${brl(soma("com"))}</b></td><td class="num tnum"><b>${brl(soma("loja"))}</b></td><td class="num tnum"><b>${brl(soma("melhor"))}</b></td>
           <td class="num tnum">${adm?`<b>${brl(soma("sal"))}</b>`:traco}</td><td class="num tnum" style="font-weight:800;font-size:15px">${brl(adm?soma("total"):soma("valor"))}</td></tr></tfoot>
       </table></div></div></div>
-    <div class="hint" style="margin-top:12px">Conta a <b>venda de cada vendedor no mês</b>, sem frete e sem vendas canceladas, e vale só o degrau atingido. A meta da loja soma todas as vendas.${atual?" O mês está aberto: os valores mudam até o fechamento.":""}${adm?" O salário aparece só para você e para o próprio vendedor.":""}</div>`;
+    <div class="hint" style="margin-top:12px">${nMetas===1?"Com um vendedor só nas metas, <b>todas as vendas da loja</b> contam para ele. Quando entrar outro, cada um conta as suas.":"Conta a <b>venda de cada vendedor no mês</b>."} Sem frete e sem vendas canceladas; vale só o degrau atingido. A meta da loja soma todas as vendas.${atual?" O mês está aberto: os valores mudam até o fechamento.":""}${adm?" O salário aparece só para você e para o próprio vendedor. Mudar Metas, % fixo ou Não ganha vale do mês mostrado em diante.":""}</div>`;
 }
 // todos veem a comissão de todos; só o administrador Adilson altera % e tabela
 const podeEditarCom=()=>!!SESSION&&SESSION.role==="admin"&&semAcento(SESSION.name).trim()==="adilson";
@@ -1945,8 +1955,9 @@ function viewComissao(){
   $("#cmb_mes").addEventListener("click",()=>{CMF={ano:hojeISO().slice(0,4),mes:hojeISO().slice(5,7),dia:""}; viewComissao();});
   $("#cmb_fx")?.addEventListener("click",()=>NM?modalMetas():isAdmin?modalFaixas():verFaixas());
   $("#view").querySelectorAll("[data-plano]").forEach(x=>x.addEventListener("change",()=>{
-    const u=USERS.find(y=>y.id===x.dataset.plano); u.plano=x.value; viewComissao();
-    toast(planoMetas(u)?`${u.name}: entra nas metas.`:`${u.name}: ${u.com||0}% fixo sobre o total da loja.`);}));
+    const u=USERS.find(y=>y.id===x.dataset.plano); const ym=`${CMF.ano}-${CMF.mes}`; // apaga escolhas de meses seguintes: vale daqui em diante
+    u.planos={...Object.fromEntries(Object.entries(u.planos||{}).filter(([k])=>k<ym)),[ym]:x.value}; viewComissao();
+    toast(`${u.name}: ${x.value==="metas"?"entra nas metas":x.value==="fixo"?`${u.com||0}% fixo sobre o total da loja`:"não ganha comissão"} a partir de ${CMF.mes}/${CMF.ano}.`);}));
   $("#view").querySelectorAll("[data-sal]").forEach(x=>x.addEventListener("change",()=>{
     const u=USERS.find(y=>y.id===x.dataset.sal); u.sal=Math.max(0,+numBR(x.value).toFixed(2)); viewComissao(); toast(`Salário de ${u.name}: ${brl(u.sal)}`);}));
   $("#view").querySelectorAll("[data-cmodo]").forEach(x=>x.addEventListener("change",()=>{
@@ -1970,7 +1981,7 @@ function viewConta(){
         <td><div style="display:flex;align-items:center;gap:10px"><span class="avatar" style="width:30px;height:30px;font-size:12px">${esc(u.name[0].toUpperCase())}</span>
           <div><b>${esc(u.name)}</b><div class="hint">${esc(u.desc)}</div></div></div></td>
         <td><span class="badge ${u.role==="admin"?"fis":""}">${u.role==="admin"?"Administrador":"Vendedor"}</span></td>
-        <td class="num tnum">${planoMetas(u)?"Metas":`${u.com||0}%`}</td>
+        <td class="num tnum">${{metas:"Metas",nao:"Não ganha"}[planoDe(u)]||`${u.com||0}%`}</td>
         <td>${u.ativo?'<span class="chip good">Ativo</span>':'<span class="chip crit">Inativo</span>'}</td>
         <td class="num" style="white-space:nowrap"><button class="btn ghost sm" data-ed="${u.id}">Editar</button>
           <button class="btn ghost sm" data-pw="${u.id}">Senha</button></td></tr>`).join("")}</tbody>
@@ -1991,13 +2002,13 @@ function viewMinhaConta(){
   <div class="section" style="max-width:560px">
     <div class="card"><div class="card-b" style="display:flex;align-items:center;gap:14px">
       <span class="avatar" style="width:46px;height:46px;font-size:18px">${esc(SESSION.name[0])}</span>
-      <div style="flex:1"><b style="font-size:16px">${esc(SESSION.name)}</b><div class="hint">${esc(SESSION.desc)} · comissão ${g?.metas?"pelas metas":SESSION.comTab&&!g?`${pctTxt(c.pct)} (tabela por faixa)`:`${SESSION.com||0}%`}</div></div>
+      <div style="flex:1"><b style="font-size:16px">${esc(SESSION.name)}</b><div class="hint">${esc(SESSION.desc)} · comissão ${g?.metas?"pelas metas":g?.plano==="nao"?"não participa":SESSION.comTab&&!g?`${pctTxt(c.pct)} (tabela por faixa)`:`${SESSION.com||0}%`}</div></div>
       <button class="btn" id="u_me">Alterar minha senha</button></div></div>
     <div class="tiles" style="margin-top:14px">
-      <div class="tile"><div class="lbl">Minhas vendas no mês</div><div class="val tnum">${brl(c.base)}</div>${g?.metas?`<div class="hint">${faltaMeta(g)}${barraMeta(g.base,g.dg.prox?.de)}</div>`:""}</div>
-      <div class="tile"><div class="lbl">Minha comissão</div><div class="val tnum">${brl(g?g.com:c.valor)}</div></div>
+      <div class="tile"><div class="lbl">${g?.unico?"Vendas da loja no mês":"Minhas vendas no mês"}</div><div class="val tnum">${brl(g?g.meta:c.base)}</div>${g?.metas?`<div class="hint">${faltaMeta(g)}${barraMeta(g.meta,g.dg.prox?.de)}</div>`:""}</div>
+      ${g?.plano==="nao"?"":`<div class="tile"><div class="lbl">Minha comissão</div><div class="val tnum">${brl(g?g.com:c.valor)}</div></div>`}
       ${g?.metas?`<div class="tile"><div class="lbl">Prêmio meta da loja</div><div class="val tnum">${brl(g.loja)}</div><div class="hint">${g.loja?"✓ a loja bateu a meta":`faltam ${brl(mc.metaLoja-g.grupo.base)} para a loja bater ${brl(mc.metaLoja)}`}</div></div>
-      <div class="tile"><div class="lbl">Prêmio melhor vendedor</div><div class="val tnum">${brl(g.melhor)}</div><div class="hint">${g.melhor?"você está na frente":"para quem mais vender no mês"}</div></div>
+      <div class="tile"><div class="lbl">Prêmio melhor vendedor</div><div class="val tnum">${brl(g.melhor)}</div><div class="hint">${g.melhor?"você está na frente":g.unico?"vale quando tiver mais de 1 vendedor":"para quem mais vender no mês"}</div></div>
       <div class="tile"><div class="lbl">Total do mês até agora</div><div class="val tnum">${brl(g.total)}</div><div class="hint">com o salário de ${brl(g.sal)}</div></div>`:""}
     </div>
   </div>`;
