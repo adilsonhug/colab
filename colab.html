@@ -2352,12 +2352,12 @@ function viewPDV(){
   const draw=()=>{
     $("#v_cart").innerHTML=cart.length?`<div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0">
       <thead><tr><th>Produto</th><th class="num">Qtd.</th><th class="num">Unit.</th><th class="num">Subtotal</th><th></th></tr></thead>
-      <tbody>${cart.map((i,k)=>{const g=ehGenerico(i.p), rever=g&&i.preco<=1;
+      <tbody>${cart.map((i,k)=>{const g=ehGenerico(i.p), rever=g&&i.preco<=1&&!i.pagoAntes;
         return `<tr${rever?' style="background:var(--warn-soft)"':""}><td>${g?`<div class="pdv-cam">Item genérico</div>
           <input class="inp" data-nm="${k}" value="${esc(i.nome||"")}" placeholder="Nome da peça (ex.: Boné preto)" maxlength="80" style="padding:6px 8px;font-size:13px;font-weight:600;min-width:180px">
           <div class="hint" style="color:var(--warn);margin-top:3px">digite o nome e o preço</div>`
-          :infoProd(i.p,`<span class="hint">${i.p.qtd} em estoque</span>`)+(String(i.nome||"").trim()?`<div class="hint">na venda: <b>${esc(i.nome)}</b> (veio do condicional)</div>`:"")}</td>
-        <td class="num"><input class="inp cnt" type="number" min="1" data-q="${k}" value="${i.qtd}" style="width:64px"></td>
+          :infoProd(i.p,`<span class="hint">${i.p.qtd} em estoque</span>`)+(String(i.nome||"").trim()?`<div class="hint">na venda: <b>${esc(i.nome)}</b> (veio do condicional)</div>`:"")}${i.pagoAntes?`<div class="hint" style="color:var(--good);font-weight:700">já pagou ${brl(i.pagoAntes)} de ${brl(i.preco+i.pagoAntes)}: aqui fica só o que falta</div>`:""}</td>
+        <td class="num"><input class="inp cnt" type="number" min="1" ${i.pagoAntes?"disabled":""} data-q="${k}" value="${i.qtd}" style="width:64px"></td>
         <td class="num tnum">${g?`<input class="inp" data-pr="${k}" inputmode="decimal" value="${i.preco.toFixed(2).replace(".",",")}" title="Preço deste item genérico" style="width:86px;text-align:right;${rever?"border-color:var(--warn);":""}">`:brl(i.preco)}</td><td class="num tnum">${brl(i.qtd*i.preco)}</td>
         <td><button class="icon-btn" style="width:28px;height:28px" data-rm="${k}" title="Remover">×</button></td></tr>`;}).join("")}</tbody></table></div>`
       :`<div class="infobox" style="text-align:center;color:var(--muted);padding:28px">Nenhum produto ainda. Bipe o primeiro item.</div>`;
@@ -2392,7 +2392,7 @@ function viewPDV(){
   };
   const poe=p=>{
     $("#v_code").value=""; fechaSug();
-    const it=cart.find(i=>i.p===p), ja=it?it.qtd:0;
+    const it=cart.find(i=>i.p===p&&!i.pagoAntes), ja=cart.reduce((n,i)=>n+(i.p===p?i.qtd:0),0);
     if(ja+1>p.qtd&&!ehGenerico(p)) return msg(`Sem estoque de ${p.nome} (${p.cor} · ${p.tam}): ${p.qtd} un. disponíveis.`);
     // peça segurada por pedido do site (o pedido que está virando esta venda não conta)
     const rs=ehGenerico(p)?[]:reservasDe(p.sku,PDV.pref&&PDV.pref.pedido), rq=rs.reduce((s,x)=>s+x.qtd,0);
@@ -2478,7 +2478,7 @@ function viewPDV(){
     // item genérico com R$ 1,00: não existe nada na loja nesse valor → provavelmente esqueceu de pôr o preço
     const kNm=cart.findIndex(i=>ehGenerico(i.p)&&!String(i.nome||"").trim());
     if(kNm>=0){ msg("Digite o nome do item genérico.",false); const x=$(`#v_cart [data-nm="${kNm}"]`); x?.focus(); return; }
-    const kRev=cart.findIndex(i=>ehGenerico(i.p)&&i.preco<=1);
+    const kRev=cart.findIndex(i=>ehGenerico(i.p)&&i.preco<=1&&!i.pagoAntes);
     if(kRev>=0){
       modal(`<h3 style="color:var(--warn)">⚠ Rever item</h3>
         <p style="margin:0;font-size:14px">O item genérico <b>${esc(nomeItem(cart[kRev]))}</b> está com <b>${brl(cart[kRev].preco)}</b>.</p>
@@ -2549,12 +2549,12 @@ function viewPDV(){
   });
   function registrarVenda(dataISO,valor,tipo,fr,func){
     cart.forEach(i=>i.p.qtd-=i.qtd);
-    const descr=cart.map(i=>`${i.qtd>1?i.qtd+" ":""}${ehGenerico(i.p)?nomeItem(i):String(i.nome||"").trim()?i.nome.trim():`${i.p.nome} ${i.p.cor} ${i.p.tam}`}`).join(" + ")+(func?` — funcionário: ${func} (desconto em folha)`:"");
+    const descr=cart.map(i=>`${i.qtd>1?i.qtd+" ":""}${ehGenerico(i.p)?nomeItem(i):String(i.nome||"").trim()?i.nome.trim():`${i.p.nome} ${i.p.cor} ${i.p.tam}`}${i.pagoAntes?` (já pago antes ${brl(i.pagoAntes)})`:""}`).join(" + ")+(func?` — funcionário: ${func} (desconto em folha)`:"");
     const hora=dataISO===hojeISO()?new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):"";
     const cx=dataISO===hojeISO()?caixaAberto():null;
     // valor = o que o cliente pagou; o vale usado fica guardado à parte (não entra de novo no faturamento)
     const v={id:VENDAS.length+1,desc:descr,valor,desconto:desc(),...(fr?{frete:fr}:{}),vend:$("#v_vend").value,pay:fin.pay,...(fin.pags?{pags:fin.pags}:{}),tipo,nova:true,dataISO,hora,
-      itens:cart.map(i=>({sku:i.p.sku,qtd:i.qtd,preco:i.preco,cat:i.p.cat,...(ehGenerico(i.p)?{nome:nomeItem(i)}:String(i.nome||"").trim()?{nome:i.nome.trim()}:{})})),cats:[...new Set(cart.map(i=>i.p.cat))],...(func?{func}:{}),
+      itens:cart.map(i=>({sku:i.p.sku,qtd:i.qtd,preco:i.preco,cat:i.p.cat,...(ehGenerico(i.p)?{nome:nomeItem(i)}:String(i.nome||"").trim()?{nome:i.nome.trim()}:{}),...(i.pagoAntes?{pagoAntes:i.pagoAntes}:{})})),cats:[...new Set(cart.map(i=>i.p.cat))],...(func?{func}:{}),
       ...(fin.vale?{vale:fin.vale}:{}),...(cx?{cx:cx.id}:{}),
       ...(fin.cli?{cli:{tel:fin.cli.tel,nome:fin.cli.nome}}:{}),...(fin.cb?{cbUsado:fin.cb}:{}),...(fin.ganho?{cbGanho:fin.ganho}:{}),...(fin.semCb?{semCb:true}:{})};
     if(fin.vale){ const d=DEVOLUCOES.find(x=>x.id===fin.vale.id); if(d) d.saldo=Math.max(0,+(d.saldo-fin.vale.valor).toFixed(2)); }
@@ -2587,7 +2587,7 @@ function cupomHTML(v,qr=""){
   const c=cupomCfg(), e=x=>esc(String(x??"")), n=x=>brl(+x||0);
   const its=(v.itens||[]).map(i=>{ const p=ESTOQUE.find(x=>x.sku===i.sku)||{};
     const nome=i.nome||[p.nome,p.cor,p.tam].filter(Boolean).join(" ")||i.sku||"Item";
-    return `<div class="it"><div class="nm">${e(nome)}</div><div class="ln"><span>${i.qtd} x ${n(i.preco)}${p.sku||i.sku?` <small>${e(i.sku||p.sku)}</small>`:""}</span><b>${n(i.qtd*i.preco)}</b></div></div>`; }).join("");
+    return `<div class="it"><div class="nm">${e(nome)}</div><div class="ln"><span>${i.qtd} x ${n(i.preco)}${p.sku||i.sku?` <small>${e(i.sku||p.sku)}</small>`:""}</span><b>${n(i.qtd*i.preco)}</b></div>${i.pagoAntes?`<div><small>já pago antes: ${n(i.pagoAntes)}</small></div>`:""}</div>`; }).join("");
   const sub=(v.itens||[]).reduce((t,i)=>t+i.qtd*i.preco,0);
   const lin=(a,b,cl="")=>`<div class="ln ${cl}"><span>${a}</span><span>${b}</span></div>`;
   const pags=Array.isArray(v.pags)&&v.pags.length?v.pags:[{pay:v.pay,valor:v.valor}];
@@ -3212,11 +3212,12 @@ function viewSaidas(){
           <td><b>${esc(s.pessoa)}</b><div style="margin:3px 0">${s.tipo==="Funcionário"?`<span class="chip" style="color:#7a4cc2;background:#7a4cc222">Funcionário</span>`:`<span class="chip ${s.tipo==="Condicional"?"info":"warn"}">${s.tipo==="Condicional"?"Condicional":"Costureira"}</span>`}</div>${s.contato?`<div class="hint">${esc(s.contato)}</div>`:""}${s.obs?`<div class="hint">${esc(s.obs)}</div>`:""}</td>
           <td style="max-width:300px"><div class="hint" style="color:var(--fg)">${s.itens.map(it=>{ const v=saiVariante(it), mv=[it.ret?`${it.ret} voltou`:"",it.vend?`${it.vend} comprada(s)`:""].filter(Boolean).join(", ");
             return `<span style="${saiResto(it)>0?"":"opacity:.6"}">${it.qtd>1?it.qtd+"× ":""}${esc(it.nome)}${v?` <span style="color:var(--muted)">(${v})</span>`:""}${it.preco!=null?` <span class="tnum" style="color:var(--muted)">· ${brl(it.preco)}</span>`:""}${mv?` <b style="color:var(--good)">✓ ${mv}</b>`:""}</span>`;}).join("<br>")}</div></td>
-          <td class="num tnum"><b>${brl(saiTotal(s))}</b>${parcial?`<div style="color:var(--warn);font-weight:800">ainda fora ${brl(saiTotal(s,saiResto))}</div>`:""}</td>
+          <td class="num tnum"><b>${brl(saiTotal(s))}</b>${parcial?`<div style="color:var(--warn);font-weight:800">ainda fora ${brl(saiTotal(s,saiResto))}</div>`:""}${saiPagoTot(s)?`<div class="hint" style="color:var(--good);font-weight:700">pago − ${brl(saiPagoTot(s))}</div><div style="color:var(--warn);font-weight:800">falta ${brl(saiFalta(s))}</div>`:""}</td>
           <td class="tnum">${s.prev?fmtDate(s.prev):"—"}${ab&&s.prev?`<div class="hint" style="${atr?"color:var(--crit);font-weight:700":""}">${atr?`atrasada ${diasEntre(s.prev,hoje)} dia(s)`:s.prev===hoje?"vence hoje":`faltam ${diasEntre(hoje,s.prev)} dia(s)`}</div>`:""}</td>
           <td>${ab?`<span class="chip ${atr?"crit":parcial?"info":"warn"}">${atr?"Atrasada":parcial?"Retorno parcial":"Fora"}</span><div class="hint"><b>${resto}</b> de ${tot} fora</div>`:`<span class="chip good">Concluída</span>`}${volt?`<div class="hint">${volt} voltou</div>`:""}${vend?`<div class="hint">${vend} vendida(s)</div>`:""}${!ab&&s.fechada?`<div class="hint">${esc(s.fechada)}</div>`:""}</td>
           <td style="text-align:right"><div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;min-width:190px">
             <button class="btn ${ab?"":"ghost "}sm" data-ret="${s.id}" title="${ab?"Registrar o que voltou ou foi comprado (pode ser só uma parte)":"Ver o que voltou e o que foi comprado"}">${ab?"Dar retorno":"Ver retornos"}</button>
+            ${ab&&saiPodePagar(s)?`<button class="btn ghost sm" data-spg="${s.id}" title="Cliente pagou uma parte">+ Pagamento</button>`:""}
             <button class="btn ghost sm" data-sed="${s.id}">Editar</button>
             ${telOk(tel)?`<a class="btn ghost sm" href="https://wa.me/55${tel}" target="_blank" rel="noopener">WhatsApp</a>`:""}
             <button class="btn ghost sm" data-sexc="${s.id}" title="Excluir (senha do administrador)">Excluir</button></div></td></tr>`;}).join("")
@@ -3229,12 +3230,93 @@ function viewSaidas(){
   $("#sai_f").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;SAIF=b.dataset.f;viewSaidas();});
   const acha=id=>SAIDAS.find(s=>s.id===+id);
   $("#view").querySelectorAll("[data-ret]").forEach(b=>b.addEventListener("click",()=>modalRetornoSaida(acha(b.dataset.ret))));
+  $("#view").querySelectorAll("[data-spg]").forEach(b=>b.addEventListener("click",()=>modalPagSaida(acha(b.dataset.spg))));
   $("#view").querySelectorAll("[data-sed]").forEach(b=>b.addEventListener("click",()=>modalEditarSaida(acha(b.dataset.sed))));
   $("#view").querySelectorAll("[data-sexc]").forEach(b=>b.addEventListener("click",()=>excluirSaida(acha(b.dataset.sexc))));
+}
+/* pagamento parcial de peça que está fora: it.pago = já recebido; it.pagoUso = parte já abatida em compra finalizada.
+   O dinheiro entra como venda no dia em que foi pago (v.condPag = uid); na compra final só vai para a Nova venda o que falta.
+   "Já lançado antes" só abate do valor, sem mexer em vendas e caixa. s.pags guarda o histórico. */
+const PAG_JA="Já lançado antes";
+const saiPago=it=>Math.max(0,+((it.pago||0)-(it.pagoUso||0)).toFixed(2));
+const saiPagoTot=s=>+s.itens.reduce((t,it)=>t+saiPago(it),0).toFixed(2);
+const saiFalta=s=>+s.itens.reduce((t,it)=>t+Math.max(0,saiResto(it)*saiPreco(it)-saiPago(it)),0).toFixed(2);
+const saiPodePagar=s=>s.tipo!=="Costureira";
+const val2=n=>(+n||0).toFixed(2).replace(".",",");
+function saiLids(s){ let lid=Math.max(0,...s.itens.map(it=>it.lid||0)); s.itens.forEach(it=>{ if(!it.lid) it.lid=++lid; }); }
+function pagBloco(pfx,s){
+  const us=USERS.filter(u=>u.ativo!==false), eu=us.find(u=>u.id===SESSION.id&&u.role!=="admin")||us.find(u=>u.name===s.user);
+  return `<div class="g g3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
+    <div class="field"><label>Forma do pagamento</label><select class="inp" id="${pfx}_pay">${PAGAMENTOS.filter(p=>p!==PAG_FOLHA).map(p=>`<option>${p}</option>`).join("")}<option value="${PAG_JA}">${PAG_JA} (não entra no caixa)</option></select></div>
+    <div class="field"><label>Vendedor</label><select class="inp" id="${pfx}_vend">${us.map(u=>`<option ${u===eu?"selected":""}>${esc(u.name)}</option>`).join("")}</select></div>
+    <div class="field"><label>Tipo</label><select class="inp" id="${pfx}_ptipo"><option>Loja física</option><option>Online</option></select></div></div>`;
+}
+const pagLe=pfx=>({pay:$(`#${pfx}_pay`).value,vend:$(`#${pfx}_vend`).value,tipo:$(`#${pfx}_ptipo`).value});
+const pagErro=f=>f.pay!==PAG_JA&&!caixaAberto()?"Abra o caixa de hoje antes de receber o pagamento.":"";
+function registraPagSaida(s,lista,f){ // lista: [{it,valor}]
+  saiLids(s);
+  const total=+lista.reduce((t,x)=>t+x.valor,0).toFixed(2), uid="c"+Date.now()+Math.random().toString(36).slice(2,6), hoje=hojeISO(), hora=horaAgora(), tel=telNum(s.contato||"");
+  lista.forEach(({it,valor})=>{ it.pago=+((it.pago||0)+valor).toFixed(2); });
+  s.pags=[...(s.pags||[]),{uid,data:hoje,hora,user:SESSION.name,pay:f.pay,valor:total,itens:lista.map(({it,valor})=>({lid:it.lid,nome:it.nome,valor}))}];
+  if(f.pay===PAG_JA) return total;
+  const cx=caixaAberto();
+  VENDAS.push({id:VENDAS.length+1,desc:`Pagamento parcial (condicional de ${s.pessoa}): ${lista.map(({it,valor})=>`${it.nome} ${brl(valor)}`).join(" + ")}`,valor:total,desconto:0,vend:f.vend,pay:f.pay,tipo:f.tipo,
+    nova:true,dataISO:hoje,hora,itens:[],cats:[],semCb:true,condPag:uid,...(cx?{cx:cx.id}:{}),...(telOk(tel)?{cli:{tel,nome:s.pessoa}}:{})});
+  somaFaturamento(hoje,total,f.tipo,0);
+  return total;
+}
+// tira do condicional um pagamento desfeito (aqui ou pelo cancelamento da venda)
+function tiraPagSaida(uid){
+  for(const s of SAIDAS){ const p=(s.pags||[]).find(x=>x.uid===uid); if(!p) continue;
+    p.itens.forEach(i=>{ const it=s.itens.find(x=>x.lid===i.lid); if(it){ it.pago=Math.max(0,+((it.pago||0)-i.valor).toFixed(2)); it.pagoUso=Math.min(it.pagoUso||0,it.pago); } });
+    s.pags=s.pags.filter(x=>x!==p); return s; }
+}
+function desfazPagSaida(s,p){
+  if(!s||!p) return;
+  if(p.itens.some(i=>{ const it=s.itens.find(x=>x.lid===i.lid); return !it||saiPago(it)<i.valor-0.004; })) return toast("Esse pagamento já foi abatido numa compra: não dá para desfazer.");
+  const v=VENDAS.find(x=>x.condPag===p.uid), cx=v&&v.cx?CAIXAS.find(c=>c.id===v.cx):null;
+  askAdminPw(()=>{
+    const k=v?VENDAS.indexOf(v):-1;
+    if(k>=0){ somaFaturamento(v.dataISO,-v.valor,v.tipo,0); VENDAS.splice(k,1); if(PDV.ultima===v) PDV.ultima=null;
+      CANCELADAS.push({...v,cancelada:{data:hojeISO(),hora:horaAgora(),user:SESSION.name,motivo:"Pagamento do condicional desfeito"}}); }
+    tiraPagSaida(p.uid); closeModal(); viewSaidas(); toast(`Pagamento de ${brl(p.valor)} desfeito.`);
+  },`Desfazer o pagamento de ${brl(p.valor)} de ${esc(s.pessoa)}.${v?" O valor sai das vendas"+(cx&&!cx.fech?" e do caixa aberto":"")+".":""} Confirme com a senha do administrador.`);
+}
+function modalPagSaida(s){
+  if(!s) return;
+  const pend=s.itens.map((it,k)=>({it,k,deve:+(saiResto(it)*saiPreco(it)-saiPago(it)).toFixed(2)})).filter(x=>saiResto(x.it)>0);
+  modal(`<h3>Pagamento parcial — ${esc(s.pessoa)}</h3>
+    ${(s.pags||[]).length?`<div class="field"><label>Pagamentos já registrados</label><div class="tw" style="border:1px solid var(--border);border-radius:10px;max-height:24vh;overflow:auto"><table style="min-width:0"><tbody>
+      ${s.pags.map(p=>`<tr><td class="tnum" style="white-space:nowrap">${fmtDate(p.data)}<div class="hint">${esc(p.user||"")}</div></td><td style="font-size:13px"><b>${esc(p.pay)}</b><div class="hint">${p.itens.map(i=>`${esc(i.nome)}: ${brl(i.valor)}`).join("<br>")}</div></td>
+        <td class="num tnum"><b>${brl(p.valor)}</b></td><td class="num"><button class="btn ghost sm" type="button" data-pdes="${p.uid}">🔒 Desfazer</button></td></tr>`).join("")}</tbody></table></div></div>`:""}
+    <div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0">
+      <thead><tr><th>Peça</th><th class="num">Valor</th><th class="num">Pago agora (−)</th><th class="num">Falta</th></tr></thead>
+      <tbody>${pend.map(x=>`<tr><td><b>${esc(x.it.nome)}</b><div class="hint">${saiVariante(x.it)||"item genérico"}</div></td>
+        <td class="num tnum">${brl(saiResto(x.it)*saiPreco(x.it))}${saiPago(x.it)?`<div class="hint" style="color:var(--good)">já pago − ${brl(saiPago(x.it))}</div>`:""}</td>
+        <td class="num"><input class="inp" data-pv="${x.k}" inputmode="decimal" placeholder="0,00" ${x.deve>0?"":"disabled"} style="width:96px;text-align:right"></td>
+        <td class="num tnum" data-pf="${x.k}" style="font-weight:700"></td></tr>`).join("")}</tbody></table></div>
+    ${pagBloco("ps",s)}
+    <div class="infobox" id="ps_res" style="font-weight:700"></div>
+    <div class="err" id="ps_err"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="ps_ok">Registrar pagamento</button></div>`,"wide");
+  const le=x=>{ const v=numPreco($(`[data-pv="${x.k}"]`).value); return v>0?+v.toFixed(2):0; };
+  const res=()=>{ let t=0,f=0; pend.forEach(x=>{ const v=le(x), r=+(x.deve-v).toFixed(2), c=$(`[data-pf="${x.k}"]`); t+=v; f+=Math.max(0,r); c.textContent=r<0?"passou do valor":r?brl(r):"pago"; c.style.color=r<0?"var(--crit)":r?"var(--warn)":"var(--good)"; });
+    $("#ps_res").innerHTML=`<span>Recebendo agora: ${brl(t)}</span><span style="color:${f>0?"var(--warn)":"var(--good)"}">${f>0?`Ainda falta pagar: ${brl(f)}`:"Tudo pago"}</span>`; };
+  $("#modalHost").querySelectorAll("[data-pv]").forEach(i=>i.addEventListener("input",res)); res();
+  $("#modalHost").querySelectorAll("[data-pdes]").forEach(b=>b.addEventListener("click",()=>desfazPagSaida(s,s.pags.find(p=>p.uid===b.dataset.pdes))));
+  setTimeout(()=>$("[data-pv]:not([disabled])")?.focus(),50);
+  $("#ps_ok").addEventListener("click",()=>{
+    const err=t=>$("#ps_err").textContent=t, l=pend.map(x=>({it:x.it,valor:le(x),deve:x.deve})).filter(x=>x.valor>0), f=pagLe("ps");
+    if(!l.length) return err("Informe quanto o cliente pagou.");
+    const m=l.find(x=>x.valor>x.deve+0.004); if(m) return err(`${m.it.nome}: falta só ${brl(m.deve)}.`);
+    const e=pagErro(f); if(e) return err(e);
+    const t=registraPagSaida(s,l,f); closeModal(); viewSaidas(); toast(`Pagamento de ${brl(t)} registrado. Falta ${brl(saiFalta(s))}.`);
+  });
 }
 // excluir: o que ainda está fora volta para o estoque; o que já foi vendido continua nas vendas
 function excluirSaida(s){
   if(!s) return;
+  if(saiPagoTot(s)) return toast(`${s.pessoa} já pagou ${brl(saiPagoTot(s))}. Desfaça o pagamento em "+ Pagamento" antes de excluir.`);
   askAdminPw(()=>{
     const n=saiForaN(s), v=saiVend(s);
     if(!confirm(`Excluir a saída de ${s.pessoa}?${n?` ${n} peça(s) que ainda estão fora voltam para o estoque.`:""}${v?` As ${v} já compradas continuam nas vendas.`:""} Não dá para desfazer.`)) return;
@@ -3246,7 +3328,8 @@ function excluirSaida(s){
 function modalEditarSaida(s){
   if(!s) return;
   const tipos=[...new Set(["Condicional","Costureira",s.tipo])], gen=l=>ehGenerico({sku:l.sku});
-  const ls=s.itens.map(it=>({it,sku:it.sku,nome:it.nome||"",cor:it.cor||"",tam:it.tam||"",preco:saiPreco(it),qtd:it.qtd,min:(it.ret||0)+(it.vend||0)}));
+  const ls=s.itens.map(it=>({it,sku:it.sku,nome:it.nome||"",cor:it.cor||"",tam:it.tam||"",preco:saiPreco(it),qtd:it.qtd,min:(it.ret||0)+(it.vend||0),pago:saiPago(it),pg:0}));
+  const deve=l=>+((l.qtd-l.min)*l.preco-(l.pago||0)).toFixed(2), comPag=()=>$("#es_tipo").value!=="Costureira";
   modal(`<h3>Editar saída — ${esc(s.pessoa)}</h3>
     <div class="g g2">
       <div class="field"><label>Tipo</label><select class="inp" id="es_tipo">${tipos.map(t=>`<option ${t===s.tipo?"selected":""}>${esc(t)}</option>`).join("")}</select></div>
@@ -3261,20 +3344,28 @@ function modalEditarSaida(s){
     <div class="field"><label>Peças</label>
       <div class="scanbar"><input class="inp" id="es_code" autocomplete="off" placeholder="Incluir peça: bipe ou digite o código"><button class="btn ghost" type="button" id="es_add">Adicionar</button></div></div>
     <div id="es_lista"></div>
+    <div id="es_pagbox" hidden>${pagBloco("es",s)}</div>
     <div class="err" id="es_err"></div>
     <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="es_ok">🔒 Salvar</button></div>`,"wide");
+  $("#modalHost .modal").style.maxWidth="700px"; // cabe a coluna Pago sem rolar
   const err=t=>{$("#es_err").textContent=t;};
   const draw=()=>{
     $("#es_lista").innerHTML=ls.length?`<div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0">
-      <thead><tr><th>Peça</th><th class="num">Valor (R$)</th><th class="num">Qtd.</th><th></th></tr></thead>
+      <thead><tr><th>Peça</th><th class="num">Valor (R$)</th>${comPag()?'<th class="num">Pago (−)</th>':""}<th class="num">Qtd.</th><th></th></tr></thead>
       <tbody>${ls.map((l,k)=>`<tr><td><input class="inp" data-enm="${k}" value="${esc(l.nome)}" maxlength="80" placeholder="Nome da peça" style="padding:6px 8px;font-size:13px;min-width:170px">
           <div class="hint">${saiVariante(l)||"item genérico"}${l.min?` · ${l.it.ret||0} voltou, ${l.it.vend||0} comprada(s)`:""}${l.it?"":" · <b>nova</b>"}</div></td>
-        <td class="num"><input class="inp" data-epr="${k}" inputmode="decimal" value="${l.preco.toFixed(2).replace(".",",")}" style="width:90px;text-align:right"></td>
+        <td class="num"><input class="inp" data-epr="${k}" inputmode="decimal" value="${l.preco.toFixed(2).replace(".",",")}" style="width:90px;text-align:right">${l.pago?`<div class="hint" style="color:var(--good);white-space:nowrap">já pago − ${brl(l.pago)}</div>`:""}</td>
+        ${comPag()?`<td class="num"><input class="inp" data-epg="${k}" inputmode="decimal" value="${l.pg?val2(l.pg):""}" placeholder="0,00" title="Quanto o cliente pagou agora" ${l.qtd>l.min?"":"disabled"} style="width:84px;text-align:right"><div class="hint" data-efa="${k}" style="white-space:nowrap"></div></td>`:""}
         <td class="num"><input class="inp" type="number" min="${Math.max(1,l.min)}" data-eq="${k}" value="${l.qtd}" style="width:64px"></td>
-        <td><button class="icon-btn" type="button" style="width:28px;height:28px" data-erm="${k}" ${l.min?'disabled title="Já teve retorno: não dá para tirar"':'title="Tirar da saída (volta para o estoque)"'}>×</button></td></tr>`).join("")}</tbody></table></div>
+        <td><button class="icon-btn" type="button" style="width:28px;height:28px" data-erm="${k}" ${l.min||l.pago?'disabled title="Já teve retorno ou pagamento: não dá para tirar"':'title="Tirar da saída (volta para o estoque)"'}>×</button></td></tr>`).join("")}</tbody></table></div>
       <div id="es_tot" style="text-align:right;font-weight:800;font-size:14px;margin-top:6px"></div>`:`<div class="infobox" style="text-align:center;color:var(--muted)">Nenhuma peça.</div>`;
-    const tot=()=>{ const e=$("#es_tot"); if(e) e.textContent=`Total: ${brl(ls.reduce((t,l)=>t+l.qtd*l.preco,0))}`; }; tot();
+    const tot=()=>{ const e=$("#es_tot"); const pg=ls.reduce((t,l)=>t+(l.pago||0)+(comPag()?l.pg||0:0),0);
+      if(e) e.innerHTML=`Total: ${brl(ls.reduce((t,l)=>t+l.qtd*l.preco,0))}${pg?` <span style="color:var(--good)">· pago − ${brl(pg)}</span> <span style="color:var(--warn)">· falta ${brl(ls.reduce((t,l)=>t+Math.max(0,deve(l)-(comPag()?l.pg||0:0)),0))}</span>`:""}`;
+      ls.forEach((l,k)=>{ const h=$(`[data-efa="${k}"]`); if(!h) return; const r=+(deve(l)-(l.pg||0)).toFixed(2); h.textContent=r<0?"passou do valor":l.pg||l.pago?`falta ${brl(r)}`:""; h.style.color=r<0?"var(--crit)":"var(--warn)"; });
+      $("#es_pagbox").hidden=!(comPag()&&ls.some(l=>l.pg>0)); }; tot();
     const L=$("#es_lista");
+    L.querySelectorAll("[data-epg]").forEach(x=>{ x.addEventListener("focus",()=>x.select()); const g=()=>{ const v=numPreco(x.value); ls[+x.dataset.epg].pg=v>0?+v.toFixed(2):0; tot(); };
+      x.addEventListener("input",g); x.addEventListener("change",()=>{ g(); const v=ls[+x.dataset.epg].pg; x.value=v?val2(v):""; }); });
     L.querySelectorAll("[data-enm]").forEach(x=>x.addEventListener("input",()=>{ls[+x.dataset.enm].nome=x.value;}));
     L.querySelectorAll("[data-epr]").forEach(x=>{ x.addEventListener("focus",()=>x.select());
       x.addEventListener("input",()=>{const v=numPreco(x.value); if(v>=0){ls[+x.dataset.epr].preco=+v.toFixed(2); tot();}}); // total acompanha a digitação
@@ -3296,7 +3387,7 @@ function modalEditarSaida(s){
     const f=falta(); if(f){ l?l.qtd--:ls.pop(); err(f); } draw(); i.focus(); };
   $("#es_add").addEventListener("click",add);
   $("#es_code").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();add();}});
-  draw();
+  draw(); $("#es_tipo").addEventListener("change",draw);
   ligaTelNome("#es_contato","#es_pessoa",()=>$("#es_tipo").value==="Condicional");
   $("#es_ok").addEventListener("click",()=>{
     const pessoa=$("#es_pessoa").value.trim(), data=$("#es_data").value, prev=$("#es_prev").value;
@@ -3306,13 +3397,16 @@ function modalEditarSaida(s){
     if(!ls.length) return err("A saída precisa de pelo menos uma peça. Para apagar tudo, use Excluir.");
     const kNm=ls.findIndex(l=>!l.nome.trim()); if(kNm>=0){ $(`#es_lista [data-enm="${kNm}"]`)?.focus(); return err("Toda peça precisa de um nome."); }
     const f=falta(); if(f) return err(f);
+    const kP=ls.findIndex(l=>deve(l)-(comPag()?l.pg||0:0)<-0.004); if(kP>=0) return err(`${ls[kP].nome}: o valor pago passa do valor da peça.`);
+    const pagos=comPag()?ls.map((l,k)=>({k,valor:l.pg||0})).filter(x=>x.valor>0):[], fp=pagLe("es"), eP=pagos.length?pagErro(fp):""; if(eP) return err(eP);
     const dados={tipo:$("#es_tipo").value,data,prev,pessoa,contato:$("#es_contato").value.trim(),obs:$("#es_obs").value.trim()}; // lido antes da senha (ela troca a janela)
     guardAdmin(()=>{
       const d=difs(); Object.keys(d).forEach(sku=>saiMoveEstoque(sku,d[sku]));
       s.itens=ls.map(l=>l.it?Object.assign(l.it,{nome:l.nome.trim(),preco:l.preco,qtd:l.qtd}):{sku:l.sku,nome:l.nome.trim(),cor:l.cor,tam:l.tam,qtd:l.qtd,preco:l.preco,ret:0,vend:0});
       Object.assign(s,dados,{editada:`${agoraStr()} · ${SESSION.name}`});
       if(saiAberta(s)) delete s.fechada; else if(!s.fechada) s.fechada=`Concluída em ${agoraStr()}`;
-      closeModal(); viewSaidas(); toast("Saída alterada.");
+      const rec=pagos.length?registraPagSaida(s,pagos.map(x=>({it:s.itens[x.k],valor:x.valor})),fp):0;
+      closeModal(); viewSaidas(); toast(rec?`Saída alterada. Pagamento de ${brl(rec)} registrado, falta ${brl(saiFalta(s))}.`:"Saída alterada.");
     },`Alterar a saída de ${esc(pessoa)}. Confirme com a senha do administrador.`);
   });
 }
@@ -3399,7 +3493,7 @@ function modalRetornoSaida(s){
     <p style="margin:0;font-size:13px;color:var(--muted)">${s.tipo} desde ${fmtDate(s.data)}. Informe o que ${func?"voltou e o que o funcionário comprou":cond?"voltou e o que o cliente comprou":"voltou da costureira"}.${func?" A compra vai para a Nova venda como <b>desconto em folha</b> e precisa da senha do administrador.":cond?" O que for comprado vai para a Nova venda.":""} Pode ser só uma parte: o resto continua em aberto.</p>
     <div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0">
       <thead><tr><th>Peça</th>${cond?'<th class="num">Valor (R$)</th>':""}<th class="num">Fora</th><th class="num">Voltou</th>${cond?'<th class="num">Comprou</th>':""}</tr></thead>
-      <tbody>${pend.map(x=>`<tr><td><b>${esc(x.it.nome)}</b><div class="hint">${x.it.cor||x.it.tam?`${esc(x.it.cor||"")} · Tam. ${esc(x.it.tam||"—")}`:"item genérico"}</div></td>
+      <tbody>${pend.map(x=>`<tr><td><b>${esc(x.it.nome)}</b><div class="hint">${x.it.cor||x.it.tam?`${esc(x.it.cor||"")} · Tam. ${esc(x.it.tam||"—")}`:"item genérico"}</div>${saiPago(x.it)?`<div class="hint" style="color:var(--good);font-weight:700">já pagou − ${brl(saiPago(x.it))}</div>`:""}</td>
         ${cond?`<td class="num"><input class="inp" data-rp="${x.k}" inputmode="decimal" value="${saiPreco(x.it).toFixed(2).replace(".",",")}" title="Valor de cada peça (vendedor: pede a senha do administrador)" style="width:90px;text-align:right"></td>`:""}
         <td class="num tnum">${x.resto}</td>
         <td class="num"><input class="inp" type="number" min="0" max="${x.resto}" data-rv="${x.k}" value="${cond?0:x.resto}" style="width:60px"></td>
@@ -3416,7 +3510,7 @@ function modalRetornoSaida(s){
   ligaHist();
   const valor=x=>{ const v=numPreco($(`[data-rp="${x.k}"]`)?.value); return v>=0?+v.toFixed(2):saiPreco(x.it); };
   // resumo ao vivo: o que ainda fica fora depois deste retorno
-  const resumo=()=>{ let v=0,c=0,n=0,r=0,vc=0; pend.forEach(x=>{ const a=val("rv",x.k), b=cond?val("rc",x.k):0, f=Math.max(0,x.resto-a-b); v+=a; c+=b; n+=f; r+=f*valor(x); vc+=b*valor(x); });
+  const resumo=()=>{ let v=0,c=0,n=0,r=0,vc=0; pend.forEach(x=>{ const a=val("rv",x.k), b=cond?val("rc",x.k):0, f=Math.max(0,x.resto-a-b); v+=a; c+=b; n+=f; r+=f*valor(x); vc+=b*valor(x)-Math.min(saiPago(x.it),b*valor(x)); });
     $("#rt_pbox").style.visibility=n?"visible":"hidden";
     $("#rt_res").innerHTML=v||c?`<span>${[v?`${v} volta(m) para o estoque`:"",c?`${c} vai(vão) para a Nova venda (${brl(vc)})`:""].filter(Boolean).join(" · ")}</span><span style="color:${n?"var(--warn)":"var(--good)"}">${n?`Retorno parcial: ${n} peça(s) continuam fora (${brl(r)})`:"Tudo resolvido: a saída será concluída"}</span>`:`<span style="color:var(--muted)">Informe quantas voltaram${cond?" ou foram compradas":""}.</span>`; };
   $("#modalHost").querySelectorAll("[data-rv],[data-rc]").forEach(x=>{ x.addEventListener("focus",()=>x.select()); x.addEventListener("input",resumo); }); resumo();
@@ -3428,6 +3522,9 @@ function modalRetornoSaida(s){
     const mov=pend.map(x=>({...x,v:val("rv",x.k),c:cond?val("rc",x.k):0,preco:valor(x)}));
     const exc=mov.find(m=>m.v+m.c>m.resto); if(exc) return $("#rt_err").textContent=`${exc.it.nome}: voltou + comprou passa das ${exc.resto} peça(s) fora.`;
     if(!mov.some(m=>m.v||m.c)) return $("#rt_err").textContent="Informe pelo menos uma peça que voltou ou foi comprada.";
+    // o que já foi pago precisa caber no que ficou com o cliente (comprado agora ou ainda fora)
+    const pg=mov.find(m=>saiPago(m.it)>(m.resto-m.v)*m.preco+0.004);
+    if(pg) return $("#rt_err").textContent=`${pg.it.nome}: o cliente já pagou ${brl(saiPago(pg.it))}, mais do que o valor que ficaria com ele. Desfaça o pagamento em "+ Pagamento" antes.`;
     const dt=$("#rt_data").value||hojeISO(), pv=$("#rt_prev").value;
     if(dt>hojeISO()||(s.data&&dt<s.data)) return $("#rt_err").textContent="A data do retorno precisa ficar entre a saída e hoje.";
     const sobra=mov.some(m=>m.resto-m.v-m.c>0); mov.data=dt; mov.prev=sobra?pv:null; // lido antes da senha (ela troca a janela)
@@ -3443,15 +3540,19 @@ function modalRetornoSaida(s){
     mov.forEach(m=>{ const n=m.v+m.c; if(!n) return;
       m.it.ret=(m.it.ret||0)+m.v; m.it.vend=(m.it.vend||0)+m.c;
       const p=ESTOQUE.find(x=>x.sku===m.it.sku);
-      if(p){ p.qtd+=n; p.fora=Math.max(0,(p.fora||0)-n); if(m.c) vendidas.push({p,qtd:m.c,preco:m.it.preco!=null?m.it.preco:p.preco,nome:m.it.nome}); } // comprado volta ao estoque e sai pela venda normal
+      if(p){ p.qtd+=n; p.fora=Math.max(0,(p.fora||0)-n); if(m.c){ const preco=m.it.preco!=null?m.it.preco:p.preco; let ab=Math.min(saiPago(m.it),+(m.c*preco).toFixed(2)), q=m.c;
+          if(ab>0) m.it.pagoUso=+((m.it.pagoUso||0)+ab).toFixed(2);
+          while(q>0&&ab>0.004){ const d=Math.min(preco,ab); vendidas.push({p,qtd:1,preco:+(preco-d).toFixed(2),nome:m.it.nome,pagoAntes:+d.toFixed(2)}); ab-=d; q--; } // só o que falta vai para a venda
+          if(q>0) vendidas.push({p,qtd:q,preco,nome:m.it.nome}); } } // comprado volta ao estoque e sai pela venda normal
     });
     if(!saiAberta(s)) s.fechada=`Concluída em ${agoraStr()}`;
     closeModal();
     if(vendidas.length){
       // valor combinado na saída vai para a venda; item genérico entra em linha própria, com o nome digitado
-      vendidas.forEach(({p,qtd,preco,nome})=>{ if(ehGenerico(p)){ for(let n=0;n<qtd;n++) PDV.cart.push({p,qtd:1,preco,nome}); return; }
+      vendidas.forEach(({p,qtd,preco,nome,pagoAntes})=>{ if(ehGenerico(p)){ for(let n=0;n<qtd;n++) PDV.cart.push({p,qtd:1,preco,nome,...(pagoAntes?{pagoAntes}:{})}); return; }
         const nm=String(nome||"").trim()&&nome.trim()!==p.nome?nome.trim():"";
-        const it=PDV.cart.find(i=>i.p===p&&i.preco===preco&&(i.nome||"")===nm); it?it.qtd+=qtd:PDV.cart.push({p,qtd,preco,...(nm?{nome:nm}:{})}); });
+        if(pagoAntes){ PDV.cart.push({p,qtd,preco,pagoAntes,...(nm?{nome:nm}:{})}); return; }
+        const it=PDV.cart.find(i=>i.p===p&&!i.pagoAntes&&i.preco===preco&&(i.nome||"")===nm); it?it.qtd+=qtd:PDV.cart.push({p,qtd,preco,...(nm?{nome:nm}:{})}); });
       PDV.ultima=null; if(func) PDV.pref={pay:PAG_FOLHA,func:s.pessoa}; // já abre com desconto em folha e o funcionário
       current="pdv"; renderNav(); route();
       toast(`Peças compradas por ${s.pessoa} foram para a Nova venda. Finalize a venda.`);
@@ -3568,6 +3669,7 @@ function cancelarVenda(v){
     <ul style="margin:0;padding-left:18px;font-size:13px">
       ${(v.itens||[]).length?lin(`${v.itens.reduce((s,i)=>s+i.qtd,0)} peça(s) voltam para o estoque`):""}
       ${lin(`${brl(v.valor)} sai do faturamento${cx&&!cx.fech?" e do caixa aberto":""}`)}
+      ${v.condPag?lin("o pagamento sai do condicional do cliente"):""}
       ${v.vale?lin(`${brl(v.vale.valor)} voltam para o vale ${esc(v.vale.cod)}`):""}
       ${v.cbUsado?lin(`${brl(v.cbUsado)} de cashback usado voltam para o cliente`):""}
       ${v.cbGanho?lin(`o cashback ganho nesta venda (${brl(v.cbGanho)}) é retirado${ganhoUsado>0.009?` — ${brl(ganhoUsado)} dele já foi usado em outra compra`:""}`,ganhoUsado>0.009?"var(--warn)":""):""}
@@ -3590,6 +3692,7 @@ function cancelarVenda(v){
       if(v.cbUsado&&v.cli) CASHBACKS.push({id:CASHBACKS.reduce((m,x)=>Math.max(m,x.id),0)+1,tel:v.cli.tel,venda:0,estorno:true,data:hojeISO(),
         valor:v.cbUsado,saldo:v.cbUsado,validade:somaDiasISO(hojeISO(),CONFIG.cashDias)});
       if(v.pedidoSite&&typeof lojaPedidoStatus==="function") lojaPedidoStatus(v.pedidoSite,"confirmado",true);
+      if(v.condPag) tiraPagSaida(v.condPag);
       VENDAS.splice(k,1);
       CANCELADAS.push({...v,cancelada:{data:hojeISO(),hora:horaAgora(),user:SESSION.name,motivo}});
       closeModal(); if(PDV.ultima===v) PDV.ultima=null; route(); toast(`Venda de ${brl(v.valor)} cancelada.`);
