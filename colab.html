@@ -3398,8 +3398,9 @@ function modalRetornoSaida(s){
   modal(`<h3>Dar retorno — ${esc(s.pessoa)}</h3>${hist}
     <p style="margin:0;font-size:13px;color:var(--muted)">${s.tipo} desde ${fmtDate(s.data)}. Informe o que ${func?"voltou e o que o funcionário comprou":cond?"voltou e o que o cliente comprou":"voltou da costureira"}.${func?" A compra vai para a Nova venda como <b>desconto em folha</b> e precisa da senha do administrador.":cond?" O que for comprado vai para a Nova venda.":""} Pode ser só uma parte: o resto continua em aberto.</p>
     <div class="tw" style="border:1px solid var(--border);border-radius:10px"><table style="min-width:0">
-      <thead><tr><th>Peça</th><th class="num">Fora</th><th class="num">Voltou</th>${cond?'<th class="num">Comprou</th>':""}</tr></thead>
-      <tbody>${pend.map(x=>`<tr><td><b>${esc(x.it.nome)}</b><div class="hint">${x.it.cor||x.it.tam?`${esc(x.it.cor||"")} · Tam. ${esc(x.it.tam||"—")}`:"item genérico"}${x.it.preco!=null?` · ${brl(x.it.preco)}`:""}</div></td>
+      <thead><tr><th>Peça</th>${cond?'<th class="num">Valor (R$)</th>':""}<th class="num">Fora</th><th class="num">Voltou</th>${cond?'<th class="num">Comprou</th>':""}</tr></thead>
+      <tbody>${pend.map(x=>`<tr><td><b>${esc(x.it.nome)}</b><div class="hint">${x.it.cor||x.it.tam?`${esc(x.it.cor||"")} · Tam. ${esc(x.it.tam||"—")}`:"item genérico"}</div></td>
+        ${cond?`<td class="num"><input class="inp" data-rp="${x.k}" inputmode="decimal" value="${saiPreco(x.it).toFixed(2).replace(".",",")}" title="Valor de cada peça (vendedor: pede a senha do administrador)" style="width:90px;text-align:right"></td>`:""}
         <td class="num tnum">${x.resto}</td>
         <td class="num"><input class="inp" type="number" min="0" max="${x.resto}" data-rv="${x.k}" value="${cond?0:x.resto}" style="width:60px"></td>
         ${cond?`<td class="num"><input class="inp" type="number" min="0" max="${x.resto}" data-rc="${x.k}" value="0" style="width:60px"></td>`:""}</tr>`).join("")}</tbody></table></div>
@@ -3413,27 +3414,32 @@ function modalRetornoSaida(s){
     <div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn" id="rt_ok">Confirmar retorno</button></div>`,"wide");
   const val=(a,k)=>Math.max(0,parseInt($(`[data-${a}="${k}"]`)?.value)||0);
   ligaHist();
+  const valor=x=>{ const v=numPreco($(`[data-rp="${x.k}"]`)?.value); return v>=0?+v.toFixed(2):saiPreco(x.it); };
   // resumo ao vivo: o que ainda fica fora depois deste retorno
-  const resumo=()=>{ let v=0,c=0,n=0,r=0; pend.forEach(x=>{ const a=val("rv",x.k), b=cond?val("rc",x.k):0, f=Math.max(0,x.resto-a-b); v+=a; c+=b; n+=f; r+=f*saiPreco(x.it); });
+  const resumo=()=>{ let v=0,c=0,n=0,r=0,vc=0; pend.forEach(x=>{ const a=val("rv",x.k), b=cond?val("rc",x.k):0, f=Math.max(0,x.resto-a-b); v+=a; c+=b; n+=f; r+=f*valor(x); vc+=b*valor(x); });
     $("#rt_pbox").style.visibility=n?"visible":"hidden";
-    $("#rt_res").innerHTML=v||c?`<span>${[v?`${v} volta(m) para o estoque`:"",c?`${c} vai(vão) para a Nova venda`:""].filter(Boolean).join(" · ")}</span><span style="color:${n?"var(--warn)":"var(--good)"}">${n?`Retorno parcial: ${n} peça(s) continuam fora (${brl(r)})`:"Tudo resolvido: a saída será concluída"}</span>`:`<span style="color:var(--muted)">Informe quantas voltaram${cond?" ou foram compradas":""}.</span>`; };
+    $("#rt_res").innerHTML=v||c?`<span>${[v?`${v} volta(m) para o estoque`:"",c?`${c} vai(vão) para a Nova venda (${brl(vc)})`:""].filter(Boolean).join(" · ")}</span><span style="color:${n?"var(--warn)":"var(--good)"}">${n?`Retorno parcial: ${n} peça(s) continuam fora (${brl(r)})`:"Tudo resolvido: a saída será concluída"}</span>`:`<span style="color:var(--muted)">Informe quantas voltaram${cond?" ou foram compradas":""}.</span>`; };
   $("#modalHost").querySelectorAll("[data-rv],[data-rc]").forEach(x=>{ x.addEventListener("focus",()=>x.select()); x.addEventListener("input",resumo); }); resumo();
+  pend.forEach(x=>{ const i=$(`[data-rp="${x.k}"]`); if(!i) return; i.addEventListener("focus",()=>i.select()); i.addEventListener("input",resumo);
+    i.addEventListener("change",()=>{ i.value=valor(x).toFixed(2).replace(".",","); resumo(); }); });
   $("#rt_tudov")?.addEventListener("click",()=>{pend.forEach(x=>{$(`[data-rv="${x.k}"]`).value=x.resto;$(`[data-rc="${x.k}"]`).value=0;});resumo();});
   $("#rt_tudoc")?.addEventListener("click",()=>{pend.forEach(x=>{$(`[data-rc="${x.k}"]`).value=x.resto;$(`[data-rv="${x.k}"]`).value=0;});resumo();});
   $("#rt_ok").addEventListener("click",()=>{
-    const mov=pend.map(x=>({...x,v:val("rv",x.k),c:cond?val("rc",x.k):0}));
+    const mov=pend.map(x=>({...x,v:val("rv",x.k),c:cond?val("rc",x.k):0,preco:valor(x)}));
     const exc=mov.find(m=>m.v+m.c>m.resto); if(exc) return $("#rt_err").textContent=`${exc.it.nome}: voltou + comprou passa das ${exc.resto} peça(s) fora.`;
     if(!mov.some(m=>m.v||m.c)) return $("#rt_err").textContent="Informe pelo menos uma peça que voltou ou foi comprada.";
     const dt=$("#rt_data").value||hojeISO(), pv=$("#rt_prev").value;
     if(dt>hojeISO()||(s.data&&dt<s.data)) return $("#rt_err").textContent="A data do retorno precisa ficar entre a saída e hoje.";
     const sobra=mov.some(m=>m.resto-m.v-m.c>0); mov.data=dt; mov.prev=sobra?pv:null; // lido antes da senha (ela troca a janela)
     if(func&&mov.some(m=>m.c)) return askAdminPw(()=>aplicar(mov),`Venda para funcionário (${esc(s.pessoa)}) com desconto em folha. Confirme com a senha do administrador.`);
+    if(mov.some(m=>m.preco!==saiPreco(m.it))) return guardAdmin(()=>aplicar(mov),`Alterar o valor de peça no retorno de ${esc(s.pessoa)}. Confirme com a senha do administrador.`);
     aplicar(mov);
   });
   function aplicar(mov){
     const vendidas=[], ids=s.itens.map(it=>it.lid||0); let lid=Math.max(0,...ids); s.itens.forEach(it=>{ if(!it.lid) it.lid=++lid; });
     s.movs=[...(s.movs||[]),{id:(s.movs||[]).reduce((m,x)=>Math.max(m,x.id),0)+1,data:mov.data,quando:agoraStr(),user:SESSION.name,itens:mov.filter(m=>m.v||m.c).map(m=>({lid:m.it.lid,nome:m.it.nome,v:m.v,c:m.c}))}];
     if(mov.prev!==null) s.prev=mov.prev;
+    mov.forEach(m=>{ if(m.preco!==saiPreco(m.it)) m.it.preco=m.preco; });
     mov.forEach(m=>{ const n=m.v+m.c; if(!n) return;
       m.it.ret=(m.it.ret||0)+m.v; m.it.vend=(m.it.vend||0)+m.c;
       const p=ESTOQUE.find(x=>x.sku===m.it.sku);
