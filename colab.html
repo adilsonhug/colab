@@ -1784,6 +1784,8 @@ function faixaDe(base){
 }
 // valor em reais digitado com milhar: "150.000,00", "150000" ou "150.000" → 150000
 const numBR=v=>{ let s=String(v??"").replace(/[R$\s]/g,""); if(s.includes(",")) s=s.replace(/\./g,"").replace(",","."); else if(/^\d{1,3}(\.\d{3})+$/.test(s)) s=s.replace(/\./g,""); const n=parseFloat(s); return isNaN(n)?0:n; };
+// preço digitado (aceita milhar: "1.200,00"); sem número nenhum devolve NaN, para manter o valor anterior
+const numPreco=v=>/\d/.test(String(v??""))?numBR(v):NaN;
 const pctTxt=n=>(+n||0).toLocaleString("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:2})+"%";
 // só leitura (para quem não é o administrador)
 function verFaixas(){
@@ -2370,7 +2372,7 @@ function viewPDV(){
     // preço editável só no item genérico
     $("#v_cart").querySelectorAll("[data-pr]").forEach(x=>{
       x.addEventListener("focus",()=>x.select());
-      x.addEventListener("change",()=>{const v=parseNum(x.value); cart[+x.dataset.pr].preco=v>0?+v.toFixed(2):1; draw();});
+      x.addEventListener("change",()=>{const v=numPreco(x.value); cart[+x.dataset.pr].preco=v>0?+v.toFixed(2):1; draw();});
       x.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();x.blur();}});
     });
     $("#v_cart").querySelectorAll("[data-rm]").forEach(x=>x.addEventListener("click",()=>{cart.splice(+x.dataset.rm,1);draw();}));
@@ -2964,7 +2966,8 @@ function pickerPecas(pfx,errFn){
     const tot=()=>{ const e=L.querySelector("[data-tot]"); if(e) e.textContent=`Peças: ${brl(total())}`; ret.onChange&&ret.onChange(); }; tot();
     L.querySelectorAll("[data-nm]").forEach(x=>x.addEventListener("input",()=>{itens[+x.dataset.nm].nome=x.value;}));
     L.querySelectorAll("[data-pr]").forEach(x=>{ x.addEventListener("focus",()=>x.select());
-      x.addEventListener("change",()=>{const it=itens[+x.dataset.pr], v=parseNum(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",","); tot();}); });
+      x.addEventListener("input",()=>{const v=numPreco(x.value); if(v>=0){itens[+x.dataset.pr].preco=+v.toFixed(2); tot();}}); // total acompanha a digitação
+      x.addEventListener("change",()=>{const it=itens[+x.dataset.pr], v=numPreco(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",","); tot();}); });
     L.querySelectorAll("[data-q]").forEach(x=>x.addEventListener("change",()=>{const it=itens[+x.dataset.q], q=Math.max(1,parseInt(x.value)||1);
       if(q>it.p.qtd&&!ehGenerico(it.p)){errFn(`Só há ${it.p.qtd} un. de ${it.p.nome} em estoque.`); it.qtd=it.p.qtd;} else it.qtd=q; draw();}));
     L.querySelectorAll("[data-rm]").forEach(x=>x.addEventListener("click",()=>{itens.splice(+x.dataset.rm,1);draw();}));
@@ -3274,7 +3277,9 @@ function modalEditarSaida(s){
     const L=$("#es_lista");
     L.querySelectorAll("[data-enm]").forEach(x=>x.addEventListener("input",()=>{ls[+x.dataset.enm].nome=x.value;}));
     L.querySelectorAll("[data-epr]").forEach(x=>{ x.addEventListener("focus",()=>x.select());
-      x.addEventListener("change",()=>{const l=ls[+x.dataset.epr], v=parseNum(x.value); if(!isNaN(v)&&v>=0) l.preco=+v.toFixed(2); x.value=l.preco.toFixed(2).replace(".",","); tot();}); });
+      x.addEventListener("input",()=>{const v=numPreco(x.value); if(v>=0){ls[+x.dataset.epr].preco=+v.toFixed(2); tot();}}); // total acompanha a digitação
+      x.addEventListener("change",()=>{const l=ls[+x.dataset.epr], v=numPreco(x.value); if(!isNaN(v)&&v>=0) l.preco=+v.toFixed(2); x.value=l.preco.toFixed(2).replace(".",","); tot();}); });
+    L.querySelectorAll("[data-epr],[data-enm]").forEach(x=>x.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();x.blur();}}));
     L.querySelectorAll("[data-eq]").forEach(x=>x.addEventListener("change",()=>{const l=ls[+x.dataset.eq], n=parseInt(x.value)||1; err("");
       if(n<l.min) err(`${l.nome}: ${l.min} já voltaram ou foram compradas, não dá para ficar com menos.`);
       l.qtd=Math.max(1,l.min,n); x.value=l.qtd; tot();}));
@@ -3346,7 +3351,8 @@ function modalNovaSaida(){
     // nome e valor: guarda ao digitar (sem redesenhar, para não perder o cursor)
     $("#sa_lista").querySelectorAll("[data-snm]").forEach(x=>x.addEventListener("input",()=>{itens[+x.dataset.snm].nome=x.value;}));
     $("#sa_lista").querySelectorAll("[data-spr]").forEach(x=>{ x.addEventListener("focus",()=>x.select());
-      x.addEventListener("change",()=>{const it=itens[+x.dataset.spr], v=parseNum(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",","); tot();}); });
+      x.addEventListener("input",()=>{const v=numPreco(x.value); if(v>=0){itens[+x.dataset.spr].preco=+v.toFixed(2); tot();}}); // total acompanha a digitação
+      x.addEventListener("change",()=>{const it=itens[+x.dataset.spr], v=numPreco(x.value); if(!isNaN(v)&&v>=0) it.preco=+v.toFixed(2); x.value=it.preco.toFixed(2).replace(".",","); tot();}); });
     $("#sa_lista").querySelectorAll("[data-sq]").forEach(x=>x.addEventListener("change",()=>{const it=itens[+x.dataset.sq], q=Math.max(1,parseInt(x.value)||1);
       if(q>it.p.qtd&&!ehGenerico(it.p)){err(`Só há ${it.p.qtd} un. de ${it.p.nome} em estoque.`); it.qtd=it.p.qtd;} else it.qtd=q; draw();}));
     $("#sa_lista").querySelectorAll("[data-srm]").forEach(x=>x.addEventListener("click",()=>{itens.splice(+x.dataset.srm,1);draw();}));
@@ -3621,7 +3627,7 @@ function modalNovaDevolucao(venda){
       if(it.max&&q>it.max){ q=it.max; err(`Nessa venda saíram só ${it.max} peça(s) de ${it.p.nome} ${it.p.tam||""} para devolver.`); }
       it.qtd=q; draw();}));
     $("#dv_lista").querySelectorAll("[data-dp]").forEach(x=>{x.addEventListener("focus",()=>x.select());
-      x.addEventListener("change",()=>{const v=parseNum(x.value); itens[+x.dataset.dp].preco=v>=0?+v.toFixed(2):0; draw();});});
+      x.addEventListener("change",()=>{const v=numPreco(x.value); itens[+x.dataset.dp].preco=v>=0?+v.toFixed(2):0; draw();});});
     $("#dv_lista").querySelectorAll("[data-drm]").forEach(x=>x.addEventListener("click",()=>{itens.splice(+x.dataset.drm,1);draw();}));
   };
   const add=()=>{ const c=$("#dv_code").value.trim(); if(!c) return; $("#dv_code").value=""; err("");
