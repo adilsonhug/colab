@@ -5403,6 +5403,9 @@ function combinaEtiquetas(nota,et){
       (sobra.length?`${sobra.reduce((t,i)=>t+i.q,0)} peça(s) do documento ficaram sem etiqueta nas fotos — vieram desmarcadas; marque se quiser dar entrada nelas mesmo assim (ganham código novo). `:"")+
       "Confira cada linha antes de dar entrada."});
 }
+// marca de cada item: a digitada nele, senão a que o produto já tem, senão a marca da nota (sai na etiqueta, por isso é obrigatória)
+const impMarca=i=>String(i.marca||"").trim()||(i.alvo!=="novo"&&String((ESTOQUE[+i.alvo]||{}).marca||"").trim())||String(IMP.marca||"").trim();
+const impForn=()=>{ const f=String(IMP.forn||"").trim(); return f==="—"?"":f; };
 function viewImportar(){
   if(!IMP){ IMP_MK=mkPadrao(); IMP_ROUND=arredPadrao(); } // cada nota começa no padrão
   if(!IMP) return impInicio();
@@ -5422,7 +5425,10 @@ function viewImportar(){
       ${IMP.nota?`<div class="hint">ℹ ${esc(IMP.nota)}</div>`:""}
       ${dup?`<div class="infobox warn"><b>⚠ Esta nota já foi importada em ${esc(dup.quando)}.</b> Se confirmar de novo, o estoque será somado duas vezes.</div>`:""}
       <div class="datebar">
-        <div class="field" style="flex:2;min-width:200px"><label>Fornecedor</label><input class="inp" id="im_forn" value="${esc(IMP.forn)}"></div>
+        <div class="field" style="flex:2;min-width:200px"><label>Fornecedor *</label><input class="inp" id="im_forn" list="im_forns" placeholder="Obrigatório" value="${esc(impForn())}" autocomplete="off">
+          <datalist id="im_forns">${[...new Set([...ESTOQUE.map(p=>p.forn),...ENTRADAS.map(e=>e.forn)].filter(f=>f&&f!=="—"))].sort((a,b)=>a.localeCompare(b,"pt-BR")).map(f=>`<option value="${esc(f)}">`).join("")}</datalist></div>
+        <div class="field" style="flex:1;min-width:150px"><label>Marca * <span class="hint">(sai na etiqueta)</span></label><input class="inp" id="im_marca" list="im_marcas" placeholder="Obrigatório" value="${esc(IMP.marca||"")}" autocomplete="off">
+          <datalist id="im_marcas">${marcasCad().map(m=>`<option value="${esc(m)}">`).join("")}</datalist></div>
         <div class="field"><label>Data da entrada</label><input class="inp" id="im_data" type="date" value="${esc(IMP.data)}"></div>
         <div class="field" style="min-width:90px;max-width:120px"><label>Markup</label><input class="inp" id="im_mk" inputmode="decimal" value="${fmtMk(IMP_MK)}"></div>
         <label class="chk" style="margin:0 0 9px"><input type="checkbox" id="im_round" ${IMP_ROUND?"checked":""}> Arredondar para final 9,99</label>
@@ -5441,7 +5447,8 @@ function viewImportar(){
         <td><input type="checkbox" data-inc="${k}" ${i.inc?"checked":""}></td>
         <td style="min-width:200px">${i.edit?`<input class="inp" id="im_n_${k}" data-f="nome" data-k="${k}" placeholder="Descrição do item" value="${esc(i.nome)}" style="padding:6px 8px;font-size:13px">
           <input class="inp" id="im_e_${k}" data-f="ean" data-k="${k}" placeholder="Código de barras (bipe)" value="${esc(i.ean)}" style="padding:5px 8px;font-size:12px;margin-top:4px">`
-          :`<b>${esc(i.nome)}</b><div class="hint tnum">${i.modelo?"ref. "+esc(i.modelo)+" · ":""}${i.cProd?"cód. "+esc(i.cProd):""}${i.ean?" · EAN "+esc(i.ean):" · sem código de barras"}${i.etq?" · 🏷 etiqueta":""}${i.semEtq?' · <span style="color:var(--warn);font-weight:700">sem etiqueta nas fotos</span>':""}${i.naoDoc?' · <span style="color:var(--warn);font-weight:700">não achei no documento</span>':""}</div>`}</td>
+          :`<b>${esc(i.nome)}</b><div class="hint tnum">${i.modelo?"ref. "+esc(i.modelo)+" · ":""}${i.cProd?"cód. "+esc(i.cProd):""}${i.ean?" · EAN "+esc(i.ean):" · sem código de barras"}${i.etq?" · 🏷 etiqueta":""}${i.semEtq?' · <span style="color:var(--warn);font-weight:700">sem etiqueta nas fotos</span>':""}${i.naoDoc?' · <span style="color:var(--warn);font-weight:700">não achei no documento</span>':""}</div>`}
+          <label style="display:flex;align-items:center;gap:6px;margin-top:5px;font-size:12px;color:var(--muted)">Marca <input class="inp" id="im_m_${k}" data-im="${k}" list="im_marcas" placeholder="obrigatório" value="${esc(impMarca(i))}" autocomplete="off" style="padding:4px 8px;font-size:12.5px;width:140px"></label></td>
         <td class="num"><input class="inp cnt" id="im_q_${k}" data-f="q" data-k="${k}" type="number" min="0" value="${i.q}" style="width:64px"></td>
         <td class="num"><input class="inp cnt" id="im_c_${k}" data-f="custo" data-k="${k}" inputmode="decimal" value="${n2(i.custo)}" style="width:84px">${i.estim?'<div class="hint" style="color:var(--warn)">estimado</div>':""}</td>
         <td class="num"><input class="inp cnt" id="im_p_${k}" data-f="preco" data-k="${k}" inputmode="decimal" value="${n2(i.preco)}" style="width:88px;${i.manual?"border-color:var(--warn)":""}">
@@ -5464,7 +5471,12 @@ function viewImportar(){
   </div>`;
   const re=()=>rerender(viewImportar);
   $("#im_cancel").addEventListener("click",()=>{IMP=null;viewImportar();});
-  $("#im_forn").addEventListener("input",e=>IMP.forn=e.target.value);
+  const limpa=x=>x.style.borderColor="", cM=k=>$(`[data-im="${k}"]`);
+  $("#im_forn").addEventListener("input",e=>{IMP.forn=e.target.value; limpa(e.target);});
+  // a marca do topo preenche os itens que não têm marca própria (sem redesenhar, para não perder o clique no botão)
+  $("#im_marca").addEventListener("input",e=>{IMP.marca=e.target.value; limpa(e.target); it.forEach((i,k)=>{ const c=cM(k); c.value=impMarca(i); if(c.value)limpa(c); });});
+  $("#view").querySelectorAll("[data-im]").forEach(x=>{ const i=it[+x.dataset.im];
+    x.addEventListener("input",()=>{i.marca=x.value; limpa(x);}); x.addEventListener("change",()=>{x.value=impMarca(i);}); });
   $("#im_data").addEventListener("change",e=>IMP.data=e.target.value);
   $("#im_mk").addEventListener("change",e=>{const m=parseNum(e.target.value); if(m>0){IMP_MK=m; IMP.itens.forEach(i=>{if(!i.manual)i.preco=impPreco(i.custo);}); viewImportar();}});
   $("#im_round").addEventListener("change",e=>{IMP_ROUND=e.target.checked; IMP.itens.forEach(i=>{if(!i.manual)i.preco=impPreco(i.custo);}); viewImportar();});
@@ -5495,21 +5507,26 @@ function viewImportar(){
   $("#im_ok").addEventListener("click",()=>{
     const err=m=>$("#im_err").textContent=m;
     const sel=IMP.itens.filter(i=>i.inc);
+    const falta=(c,m)=>{ c.style.borderColor="var(--crit)"; c.focus(); c.scrollIntoView({block:"center"}); toast(m); err(m); };
+    if(!impForn()) return falta($("#im_forn"),"Informe o fornecedor.");
+    const sm=sel.filter(i=>!impMarca(i)); if(sm.length) return falta(sm.length>1||it.length===1?$("#im_marca"):cM(it.indexOf(sm[0])),sm.length===sel.length?"Informe a marca: ela sai na etiqueta.":`Informe a marca de ${sm.length} item(ns): ela sai na etiqueta.`);
     const semNome=sel.find(i=>i.alvo==="novo"&&!i.nome.trim()); if(semNome) return err("Informe a descrição de todos os itens novos.");
     const ruim=sel.find(i=>!(i.q>0)||!(i.custo>0)||!(i.preco>0)); if(ruim) return err(`Confira quantidade, custo e preço de "${ruim.nome||"item sem nome"}".`);
     const eans=sel.filter(i=>i.alvo==="novo"&&i.ean).map(i=>i.ean);
     const eanDup=eans.find(e=>ESTOQUE.some(p=>p.ean===e)); if(eanDup) return err(`O código de barras ${eanDup} já está cadastrado — escolha o produto existente em "Dar entrada em".`);
     const gravar=()=>{
-      const forn=IMP.forn.trim()||"—", data=IMP.data||hojeISO(), paraEtq=[];
-      sel.forEach(i=>{
-        let p;
+      const forn=impForn(), data=IMP.data||hojeISO(), paraEtq=[];
+      const grafia=marcasCad(); // usa a grafia já cadastrada (evita "puma" e "Puma" como marcas diferentes)
+      sel.map(i=>({i,m:impMarca(i)})).forEach(({i,m})=>{
+        let p; const marca=grafia.find(x=>x.toLowerCase()===m.toLowerCase())||m;
+        if(!grafia.includes(marca)) grafia.push(marca);
         if(i.alvo==="novo"){
           let sku=String(i.cProd||"").toUpperCase().trim(); if(!sku||ESTOQUE.some(x=>x.sku===sku)) sku=sugerirCodigo(i.cat);
-          p={ean:/^\d{6,14}$/.test(i.ean)?i.ean:gerarEAN(),sku,nome:i.nome,cat:i.cat,cor:i.cor.trim()||"—",tam:i.tam.trim()||"Único",custo:+i.custo.toFixed(2),preco:i.preco,qtd:0,min:0,forn:forn!=="—"?forn:""};
+          p={ean:/^\d{6,14}$/.test(i.ean)?i.ean:gerarEAN(),sku,nome:i.nome,cat:i.cat,cor:i.cor.trim()||"—",tam:i.tam.trim()||"Único",custo:+i.custo.toFixed(2),preco:i.preco,qtd:0,min:0,forn};
           if(i.modelo) p.modelo=normModelo(i.modelo);
           ESTOQUE.push(p);
-        } else { p=ESTOQUE[+i.alvo]; p.custo=+i.custo.toFixed(2); p.preco=i.preco; if(forn!=="—")p.forn=forn; }
-        p.qtd+=i.q; paraEtq.push({p,n:Math.round(i.q)});
+        } else { p=ESTOQUE[+i.alvo]; p.custo=+i.custo.toFixed(2); p.preco=i.preco; p.forn=forn; }
+        p.marca=marca; p.qtd+=i.q; paraEtq.push({p,n:Math.round(i.q)});
         ENTRADAS.unshift({id:ENTRADAS.length+1,data,forn,sku:p.sku,nome:p.nome,qtd:i.q,custo:p.custo,preco:p.preco,nota:IMP.numero||""});
       });
       NOTAS.unshift({chave:IMP.chave,numero:IMP.numero,forn,data,origem:IMP.origem,itens:sel.length,pecas:sel.reduce((s,i)=>s+i.q,0),
