@@ -4101,10 +4101,18 @@ function sugereCli(inp,modo,telInp,cond){
 
 // mensagem de agradecimento depois da venda (texto editável em Clientes; {cashback} vira a frase do saldo)
 const MSG_OBRIGADO_PADRAO="Olá, {nome}! 😊\nMuito obrigado pela sua compra na COLAB Clothing! 🖤\n{cashback}\nQualquer dúvida, é só chamar por aqui.";
+// saldo com o prazo de cada parte: "R$ 9,00: R$ 5,00 para usar até 01/03 e R$ 4,00 até 31/03" (uma data só: "R$ 5,00 para usar até 01/03")
+function cashPrazo(tel){
+  const m={}; cashDisp(tel).forEach(c=>{ m[c.validade]=+((m[c.validade]||0)+c.saldo).toFixed(2); });
+  const ds=Object.keys(m).sort(), saldo=brl(cashSaldo(tel));
+  if(ds.length<2) return ds.length?`${saldo} para usar até ${fmtDate(ds[0])}`:"";
+  const p=ds.map((d,i)=>`${brl(m[d])} ${i?"":"para usar "}até ${fmtDate(d)}`);
+  return `${saldo}: ${p.slice(0,-1).join(", ")} e ${p[p.length-1]}`;
+}
 function msgAgradecimento(v){
-  const tel=v.cli.tel, saldo=cashSaldo(tel), venc=cashDisp(tel).map(x=>x.validade).sort()[0], ganho=v.cbGanho||0;
-  const cb=ganho?`💰 Você ganhou ${brl(ganho)} de cashback nesta compra.${saldo?` Seu saldo é ${brl(saldo)} para usar até ${fmtDate(venc)}.`:""}`
-    :saldo?`💰 Você tem ${brl(saldo)} de cashback para usar até ${fmtDate(venc)}.`:"";
+  const tel=v.cli.tel, prazo=cashPrazo(tel), ganho=v.cbGanho||0;
+  const cb=ganho?`💰 Você ganhou ${brl(ganho)} de cashback nesta compra.${prazo?` Seu saldo é ${prazo}.`:""}`
+    :prazo?`💰 Seu saldo de cashback é ${prazo}.`:"";
   const nome=String(v.cli.nome||"").trim().split(/\s+/)[0]||"";
   let t=CONFIG.msgObrigado||MSG_OBRIGADO_PADRAO;
   if(!cb) t=t.replace(/^[ \t]*\{cashback\}[ \t]*(\r?\n)?/m,""); // sem cashback: some a linha inteira
