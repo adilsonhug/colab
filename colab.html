@@ -6385,7 +6385,7 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
     if(comTrava){ const {data:ok,error}=await sb.rpc("estado_salvar_se",{p_token:TOKEN,p_key:k,p_data:data,p_v:v,p_ant:ant||null});
       if(!error) return ok!==false;
       if(/sessao_invalida/.test(error.message||"")){ sessaoEncerrada(); throw new Error(error.message); }
-      if(!error.code) throw new Error(error.message); // sem internet: tenta de novo
+      if(!/^(PGRST202|42)/.test(error.code||"")) throw new Error(error.message); // sem internet, sem permissão…: não desliga a trava
       comTrava=false; }
     await rpc("estado_salvar",{p_token:TOKEN,p_key:k,p_data:data,p_v:v}); return true;
   }
