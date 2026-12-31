@@ -549,6 +549,8 @@ const pfTxt=(f,extra=[])=>[f.de&&`de ${fmtDate(f.de)}`,f.ate&&`até ${fmtDate(f.
 const ICO_PRINT='<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>';
 /* faturamento por mês: histórico + mês corrente (DIARIO) */
 function fatMensal(){ return {...HIST,[MES_ATUAL]:+DIARIO.reduce((a,b)=>a+b,0).toFixed(2)}; }
+// número da próxima venda: nunca repete, nem depois de cancelar
+function proxVenda(){ return Math.max(0,...VENDAS.map(v=>+v.id||0),...CANCELADAS.map(v=>+v.id||0))+1; }
 function somaFaturamento(iso,valor,tipo,frete){
   if(iso.slice(0,7)===MES_ATUAL){
     const d=+iso.slice(8,10)-1; DIARIO[d]=+((DIARIO[d]||0)+valor).toFixed(2);
@@ -2585,7 +2587,7 @@ function viewPDV(){
     const hora=dataISO===hojeISO()?new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):"";
     const cx=dataISO===hojeISO()?caixaAberto():null;
     // valor = o que o cliente pagou; o vale usado fica guardado à parte (não entra de novo no faturamento)
-    const v={id:VENDAS.length+1,desc:descr,valor,desconto:desc(),...(fr?{frete:fr}:{}),vend:$("#v_vend").value,pay:fin.pay,...(fin.pags?{pags:fin.pags}:{}),tipo,nova:true,dataISO,hora,
+    const v={id:proxVenda(),uid:Date.now().toString(36)+Math.random().toString(36).slice(2,7),desc:descr,valor,desconto:desc(),...(fr?{frete:fr}:{}),vend:$("#v_vend").value,pay:fin.pay,...(fin.pags?{pags:fin.pags}:{}),tipo,nova:true,dataISO,hora,
       itens:cart.map(i=>({sku:i.p.sku,qtd:i.qtd,preco:i.preco,cat:i.p.cat,...(ehGenerico(i.p)?{nome:nomeItem(i)}:String(i.nome||"").trim()?{nome:i.nome.trim()}:{}),...(i.pagoAntes?{pagoAntes:i.pagoAntes}:{})})),cats:[...new Set(cart.map(i=>i.p.cat))],...(func?{func}:{}),
       ...(fin.vale?{vale:fin.vale}:{}),...(cx?{cx:cx.id}:{}),
       ...(fin.cli?{cli:{tel:fin.cli.tel,nome:fin.cli.nome}}:{}),...(fin.cb?{cbUsado:fin.cb}:{}),...(fin.ganho?{cbGanho:fin.ganho}:{}),...(fin.semCb?{semCb:true}:{})};
@@ -2593,7 +2595,7 @@ function viewPDV(){
     if(fin.cli){
       salvaCliente(fin.cli.tel,fin.cli.nome,fin.cli.promo);
       if(fin.cb) usaCashback(fin.cli.tel,fin.cb);
-      if(fin.ganho) CASHBACKS.push({id:CASHBACKS.reduce((m,x)=>Math.max(m,x.id),0)+1,tel:fin.cli.tel,venda:v.id,data:dataISO,
+      if(fin.ganho) CASHBACKS.push({id:CASHBACKS.reduce((m,x)=>Math.max(m,x.id),0)+1,tel:fin.cli.tel,venda:v.id,vuid:v.uid,data:dataISO,
         valor:fin.ganho,saldo:fin.ganho,base:+Math.max(0,valor-fr).toFixed(2),validade:somaDiasISO(dataISO,CONFIG.cashDias)});
     }
     // primeiro publica o estoque já baixado, depois libera a reserva — assim a peça não reaparece no site no meio do caminho
@@ -2605,6 +2607,7 @@ function viewPDV(){
     if(ped){ v.pedidoSite=ped; const pe=(LOJA_PED||[]).find(x=>x.id===ped); if(pe) pe.status="vendido";
       Promise.resolve(lojaPublicar(true)).catch(()=>{}).finally(()=>lojaPedidoStatus(ped,"vendido",true)); }
     VENDAS.push(v); somaFaturamento(dataISO,valor,tipo,fr);
+    window.DB?.salvarJa?.(); // grava antes de abrir o WhatsApp / cupom
     const cup=PDV.cupom; PDV={cart:[],ultima:v}; viewPDV(); if(cup) imprimirCupom(v); toast(`Venda de ${brl(valor)} registrada.${fin.ganho?` Cliente ganhou ${brl(fin.ganho)} de cashback.`:" Estoque baixado."}`);
   }
 }
@@ -3292,7 +3295,7 @@ function registraPagSaida(s,lista,f){ // lista: [{it,valor}]
   s.pags=[...(s.pags||[]),{uid,data:hoje,hora,user:SESSION.name,pay:f.pay,valor:total,itens:lista.map(({it,valor})=>({lid:it.lid,nome:it.nome,valor}))}];
   if(f.pay===PAG_JA) return total;
   const cx=caixaAberto();
-  VENDAS.push({id:VENDAS.length+1,desc:`Pagamento parcial (condicional de ${s.pessoa}): ${lista.map(({it,valor})=>`${it.nome} ${brl(valor)}`).join(" + ")}`,valor:total,desconto:0,vend:f.vend,pay:f.pay,tipo:f.tipo,
+  VENDAS.push({id:proxVenda(),desc:`Pagamento parcial (condicional de ${s.pessoa}): ${lista.map(({it,valor})=>`${it.nome} ${brl(valor)}`).join(" + ")}`,valor:total,desconto:0,vend:f.vend,pay:f.pay,tipo:f.tipo,
     nova:true,dataISO:hoje,hora,itens:[],cats:[],semCb:true,condPag:uid,...(cx?{cx:cx.id}:{}),...(telOk(tel)?{cli:{tel,nome:s.pessoa}}:{})});
   somaFaturamento(hoje,total,f.tipo,0);
   return total;
@@ -6210,7 +6213,7 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
     config:    [()=>CONFIG,      v=>{CONFIG=Object.assign({cashPct:3,cashDias:60},v);}],
     loja:      [()=>LOJA,        v=>{LOJA=Object.assign({mod:{},cfg:{}},v);}], // loja virtual: o que aparece no site
   };
-  const saved={}, verLocal={};
+  const saved={}, verLocal={}, ORDEM=Object.keys(KEYS);
   for(const k in KEYS) saved[k]=JSON.stringify(KEYS[k][0]());
   // tudo passa por funções do banco que exigem a sessão de login (ver seguranca-supabase.sql)
   let sb=null, TOKEN=null, ready=false, saving=false, pendingRemote=false, expirou=false, iniciado=false;
@@ -6248,14 +6251,109 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
     PDV.quieto=true; // redesenho automático não rouba o cursor
     if(SESSION){SESSION=USERS.find(u=>u.id===SESSION.id)||SESSION; startApp();}
   }
+  /* ---- juntar alterações de dois computadores (nunca gravar por cima) ----
+     junta3(base, meu, deles): base = como estava quando os dois começaram. Listas são comparadas item a item;
+     quantidades, saldos e faturamento somam as diferenças (dois PCs vendendo a mesma peça baixam as duas). */
+  const canon=x=>JSON.stringify(x,(c,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.keys(v).sort().reduce((o,q)=>{o[q]=v[q];return o;},{}):v);
+  const igual=(a,b)=>a===b||canon(a)===canon(b), ehO=x=>!!x&&typeof x==="object"&&!Array.isArray(x);
+  const SOMA=new Set(["qtd","fora","saldo","ret","vend","pago","pagoUso"]), SO_NUM=new Set(["historico","mes","diario"]), NO_INICIO=new Set(["entradas","ajustes","notas","inventarios"]);
+  const ident=(k,x)=>!ehO(x)?JSON.stringify(x):k==="estoque"?"e"+(x.ean||x.sku):k==="clientes"?"t"+x.tel:x.id!==undefined?"i"+x.id:x.uid!==undefined?"u"+x.uid:x.lid!==undefined?"l"+x.lid:canon(x);
+  const temId=l=>l.every(x=>ehO(x)&&(x.id!==undefined||x.uid!==undefined||x.lid!==undefined));
+  const mapaDe=(k,l)=>{ const n={}, m=new Map(); l.forEach(x=>{ const i=ident(k,x); n[i]=(n[i]||0)+1; m.set(i+"#"+n[i],x); }); return m; }; // ids repetidos: 1º, 2º…
+  function junta3(k,b,l,r,campo,ren){
+    if(igual(l,b)) return r;
+    if(igual(r,b)) return l;
+    if(typeof l==="number"&&typeof r==="number"){
+      if(!SOMA.has(campo)&&!SO_NUM.has(k)) return l;
+      return +(r+l-(typeof b==="number"?b:0)).toFixed(3); }
+    if(ehO(l)&&ehO(r)){ const o={}, B=ehO(b)?b:{};
+      new Set([...Object.keys(r),...Object.keys(l)]).forEach(c=>{ const v=junta3(k,B[c],l[c],r[c],c,ren); if(v!==undefined) o[c]=v; }); return o; }
+    if(Array.isArray(l)&&Array.isArray(r)){ const B=Array.isArray(b)?b:[];
+      if(k==="diario"&&!campo) return Array.from({length:Math.max(l.length,r.length)},(_,i)=>junta3(k,B[i]||0,l[i]||0,r[i]||0,"",ren));
+      if(campo&&campo!=="movs"&&!(temId(l)&&temId(r)&&temId(B))) return l;
+      return juntaLista(k,B,l,r,campo,ren); }
+    return l;
+  }
+  function juntaLista(k,b,l,r,campo,ren){
+    const kk=campo?"":k, mb=mapaDe(kk,b), ml=mapaDe(kk,l), mr=mapaDe(kk,r), out=[], novos=[];
+    let maxId=Math.max(0,...[...l,...r].map(x=>ehO(x)&&typeof x.id==="number"?x.id:0));
+    const mesmo=(x,y)=>x.uid||y.uid?x.uid===y.uid:x.condPag||y.condPag?x.condPag===y.condPag:k==="clientes"||(k==="estoque"&&x.sku===y.sku)||igual(x,y);
+    const meuNovo=new Set([...ml.keys()].filter(i=>!mb.has(i)));
+    mr.forEach((x,i)=>{
+      if(!mb.has(i)){ // novo lá
+        if(meuNovo.has(i)&&mesmo(ml.get(i),x)){ meuNovo.delete(i); out.push(junta3(k,undefined,ml.get(i),x,campo,ren)); } else out.push(x); return; }
+      if(!ml.has(i)) return; // apagado aqui
+      out.push(junta3(k,mb.get(i),ml.get(i),x,campo,ren)); });
+    // apagado lá: sai daqui também. Novo aqui: entra; se o número já foi usado por outro computador, ganha o próximo
+    ml.forEach((x,i)=>{ if(!meuNovo.has(i)) return;
+      if(x&&x.uid&&[...mr.values()].some(y=>y&&y.uid===x.uid)) return;
+      if(mr.has(i)&&ehO(x)&&typeof x.id==="number"){ const de=x.id; x={...x,id:++maxId}; if(!campo) ren.push({k,de,para:x.id,x}); }
+      novos.push(x); });
+    return NO_INICIO.has(k)&&!campo?[...novos,...out]:[...out,...novos];
+  }
+  // aplica os dados novos nos MESMOS objetos: janelas abertas e o carrinho continuam ligados ao que está no sistema
+  function poeEm(k,cur,nv,campo){
+    if(Array.isArray(cur)&&Array.isArray(nv)){ const m=mapaDe(campo?"":k,cur), n={};
+      const out=nv.map(x=>{ if(!ehO(x)) return x; const i=ident(campo?"":k,x); n[i]=(n[i]||0)+1; const o=m.get(i+"#"+n[i]); return ehO(o)?poeEm(k,o,x,campo):x; });
+      cur.length=0; out.forEach(x=>cur.push(x)); return cur; }
+    if(ehO(cur)&&ehO(nv)){ Object.keys(cur).forEach(c=>{ if(!(c in nv)) delete cur[c]; }); Object.keys(nv).forEach(c=>{ cur[c]=poeEm(k,cur[c],nv[c],c); }); return cur; }
+    return nv;
+  }
+  function troca(k,nv){ const cur=KEYS[k][0]();
+    if(k==="config"||k==="loja") return KEYS[k][1](nv);
+    const x=poeEm(k,cur,nv,""); if(x!==cur) KEYS[k][1](x); else if(k==="estoque") religaCart(); }
+  function juntaEm(k,base,meu,deles){
+    const ren=[], nv=junta3(k,base,meu,deles,"",ren); 
+    if(k==="vendas") ren.forEach(({de,para,x})=>{ // venda renumerada: o cashback dela acompanha (e o objeto daqui também)
+      VENDAS.forEach(v=>{ if(v.id===de&&(x.uid?v.uid===x.uid:igual({...v,id:0},{...x,id:0}))) v.id=para; });
+      if(x.cli) CASHBACKS.forEach(c=>{ if(c.venda===de&&c.tel===x.cli.tel&&c.data===x.dataISO) c.venda=para; }); });
+    troca(k,nv);
+    // cashback acha a venda pelo código único dela, mesmo que o número tenha mudado
+    if(k==="vendas"||k==="cashbacks"){ const m=new Map(VENDAS.filter(v=>v.uid).map(v=>[v.uid,v.id])); CASHBACKS.forEach(c=>{ if(c.vuid&&m.has(c.vuid)) c.venda=m.get(c.vuid); }); }
+    return nv; }
+  // versão gravada = "minha~anterior~a de antes…" (últimas 12): dá para saber se a nossa gravação está dentro da que chegou
+  const idV=v=>String(v||"").split("~")[0], tem=(v,id)=>!!id&&String(v||"").split("~").includes(id);
+  const tent={}; // última gravação de cada parte: {v,pai,base,str,ok}
+
+  /* ---- cópia de segurança neste aparelho: o que ainda não chegou no banco ----
+     Se a página fechar, a internet cair ou a sessão acabar antes de gravar, volta sozinho na próxima entrada. */
+  const PEND="colab_pend_", ABA=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  try{ navigator.locks&&navigator.locks.request("colab_aba_"+ABA,()=>new Promise(()=>{})).catch(()=>{}); }catch(e){}
+  function pendGuarda(){
+    if(!TOKEN||!ready) return;
+    try{ const ks={}; sujos().forEach(k=>{ const str=JSON.stringify(KEYS[k][0]()), T=tent[k]; ks[k]={base:saved[k],str,...(T&&!T.ok?{v:idV(T.v),...(T.str!==str?{env:T.str}:{})}:{})}; });
+      if(Object.keys(ks).length) localStorage.setItem(PEND+ABA,JSON.stringify({ts:Date.now(),ks})); else localStorage.removeItem(PEND+ABA);
+    }catch(e){ console.warn("pend",e); }
+  }
+  async function pendRecupera(){
+    const faz=async()=>{
+      const abertas=navigator.locks&&navigator.locks.query?new Set((await navigator.locks.query()).held.map(x=>x.name)):null;
+      let n=0, orf=Object.keys(localStorage).filter(c=>c.startsWith(PEND)&&c!==PEND+ABA);
+      for(const c of orf){ let p=null; try{ p=JSON.parse(localStorage.getItem(c)); }catch(e){}
+        if(abertas?abertas.has("colab_aba_"+c.slice(PEND.length)):p&&Date.now()-p.ts<60000) continue; // essa aba ainda está aberta e vai gravar
+        if(p&&Date.now()-p.ts<7*864e5) for(const k in KEYS){ const x=p.ks[k]; if(!x) continue;
+          if(x.v&&tem(verLocal[k],x.v)){ if(!x.env) continue; x.base=x.env; } // tinha gravado, só não deu tempo de anotar
+          try{ juntaEm(k,JSON.parse(x.base),JSON.parse(x.str),JSON.parse(JSON.stringify(KEYS[k][0]()))); n++; }catch(e){ console.warn("pend",k,e); } }
+        ready=true; pendGuarda(); localStorage.removeItem(c); }
+      if(n) setTimeout(()=>toast("Recuperei alterações que não tinham chegado no banco (última vez neste aparelho)."),1200);
+    };
+    try{ navigator.locks?await navigator.locks.request("colab_recupera",faz):await faz(); }catch(e){ console.warn("pend",e); }
+  }
+
   // aplica uma linha vinda do banco; devolve true se mudou algo
   function applyRow(r){
     const k=r&&r.key; if(!KEYS[k]||r.v===verLocal[k]) return false;
-    verLocal[k]=r.v;
-    const s=JSON.stringify(r.data);
-    if(s===saved[k]) return false;
-    if(ready && JSON.stringify(KEYS[k][0]())!==saved[k]) return false; // edição local não salva vence
-    try{ KEYS[k][1](JSON.parse(s)); saved[k]=s; return true; }catch(e){ return false; }
+    const T=tent[k], s=JSON.stringify(r.data);
+    if(T&&r.v===T.v){ T.ok=true; verLocal[k]=r.v; saved[k]=T.str; return false; } // a resposta se perdeu, mas tinha gravado
+    if(T&&!T.ok&&tem(r.v,idV(T.v))){ T.ok=true; verLocal[k]=T.v; saved[k]=T.str; } // idem, e outro computador já gravou depois
+    // outro computador gravou junto, sem ver a nossa gravação: junta a partir de antes dela
+    const base=ready&&T&&T.ok&&T.v===verLocal[k]&&tem(r.v,T.pai)&&!tem(r.v,idV(T.v))?T.base:saved[k], cur=JSON.stringify(KEYS[k][0]());
+    if(s===base&&cur===base){ verLocal[k]=r.v; return false; }
+    try{
+      if(!ready||cur===base){ troca(k,JSON.parse(s)); saved[k]=JSON.stringify(KEYS[k][0]()); }
+      else { juntaEm(k,JSON.parse(base),JSON.parse(cur),JSON.parse(s)); saved[k]=igual(JSON.parse(JSON.stringify(KEYS[k][0]())),r.data)?JSON.stringify(KEYS[k][0]()):s; }
+      verLocal[k]=r.v; return true;
+    }catch(e){ console.warn("sync",k,e); return false; }
   }
   async function rpc(nome,args){
     const {data,error}=await sb.rpc(nome,args||{});
@@ -6263,10 +6361,10 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
     return data;
   }
   function sessaoEncerrada(){
-    if(expirou||!TOKEN) return; expirou=true; ready=false; sessApagar();
+    if(expirou||!TOKEN) return; pendGuarda(); expirou=true; ready=false; sessApagar();
     const perde=sujos().length;
     status("Sessão encerrada — entre de novo","var(--crit)",true);
-    modal(`<h3>Sessão encerrada</h3><p style="margin:0;font-size:13px;color:var(--muted)">Por segurança, entre de novo com sua senha.${perde?" Alterações feitas nos últimos segundos podem não ter sido salvas.":""}</p>
+    modal(`<h3>Sessão encerrada</h3><p style="margin:0;font-size:13px;color:var(--muted)">Por segurança, entre de novo com sua senha.${perde?" As últimas alterações ficaram guardadas neste aparelho e serão gravadas quando você entrar.":""}</p>
       <div class="row"><button class="btn" id="relog">Entrar de novo</button></div>`);
     $("#relog").addEventListener("click",()=>location.reload());
   }
@@ -6278,41 +6376,65 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
   async function sync(){
     const mud=(await rpc("estado_versoes",{p_token:TOKEN})||[]).filter(r=>KEYS[r.key]&&r.v!==verLocal[r.key]).map(r=>r.key);
     if(!mud.length) return;
-    let ch=false; (await rpc("estado_ler",{p_token:TOKEN,p_keys:mud})||[]).forEach(r=>{ if(applyRow(r)) ch=true; });
+    let ch=false; (await rpc("estado_ler",{p_token:TOKEN,p_keys:mud})||[]).sort((a,b)=>ORDEM.indexOf(a.key)-ORDEM.indexOf(b.key)).forEach(r=>{ if(saving) return; if(applyRow(r)) ch=true; });
     if(ch) refresh();
+  }
+  // grava só se ninguém gravou desde a versão que temos (função estado_salvar_se do banco); sem ela instalada, grava do jeito antigo
+  let comTrava=true;
+  async function gravaSe(k,data,v,ant){
+    if(comTrava){ const {data:ok,error}=await sb.rpc("estado_salvar_se",{p_token:TOKEN,p_key:k,p_data:data,p_v:v,p_ant:ant||null});
+      if(!error) return ok!==false;
+      if(/sessao_invalida/.test(error.message||"")){ sessaoEncerrada(); throw new Error(error.message); }
+      if(!error.code) throw new Error(error.message); // sem internet: tenta de novo
+      comTrava=false; }
+    await rpc("estado_salvar",{p_token:TOKEN,p_key:k,p_data:data,p_v:v}); return true;
   }
   async function tick(){
     if(!ready||saving) return;
     if(pendingRemote&&!busy()) refresh();
-    const ks=sujos();
-    if(!ks.length) return;
-    saving=true; status("Salvando…",null,true);
+    if(!sujos().length) return;
+    saving=true; pendGuarda(); status("Salvando…",null,true);
+    let mudou=false;
     try{
-      for(const k of ks){
-        const str=JSON.stringify(KEYS[k][0]());
-        const v=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-        await rpc("estado_salvar",{p_token:TOKEN,p_key:k,p_data:JSON.parse(str),p_v:v});
-        verLocal[k]=v; saved[k]=str;
+      // antes de gravar, traz o que outro computador mudou e junta com o daqui
+      const traz=async()=>{ const mud=(await rpc("estado_versoes",{p_token:TOKEN})||[]).filter(r=>KEYS[r.key]&&r.v!==verLocal[r.key]).map(r=>r.key);
+        if(mud.length) (await rpc("estado_ler",{p_token:TOKEN,p_keys:mud})||[]).sort((a,b)=>ORDEM.indexOf(a.key)-ORDEM.indexOf(b.key)).forEach(r=>{ if(applyRow(r)) mudou=true; }); };
+      await traz();
+      for(let volta=0, l=sujos(); l.length&&volta<6; volta++, l=sujos()){
+        let recusou=false;
+        for(const k of l){
+          const str=JSON.stringify(KEYS[k][0]()), ant=verLocal[k];
+          const v=[Date.now().toString(36)+Math.random().toString(36).slice(2,6),...String(ant||"").split("~").filter(Boolean)].slice(0,12).join("~");
+          const T=tent[k]={v,pai:idV(ant),base:saved[k],str,ok:false}; pendGuarda();
+          if(!await gravaSe(k,JSON.parse(str),v,ant)){ delete tent[k]; recusou=true; break; } // alguém gravou antes: junta e tenta de novo
+          T.ok=true; verLocal[k]=v; saved[k]=str; pendGuarda();
+        }
+        if(!recusou) break;
+        await traz();
       }
       status("✓ Salvo","var(--good)");
     }catch(e){ if(!expirou) status("Erro ao salvar: "+(e&&e.message||"sem conexão")+" — tentando de novo…","var(--crit)",true); }
-    finally{ saving=false; }
+    finally{ saving=false; if(mudou) refresh(); }
   }
   function iniciar(){
     if(iniciado) return; iniciado=true;
     setInterval(tick,1500);
     setInterval(()=>{ if(ready&&!saving) sync().catch(()=>{}); },4000);
+    // celular: ao ir para o WhatsApp a página congela — guarda e grava na hora; ao voltar, busca as novidades
+    document.addEventListener("visibilitychange",()=>{ if(!ready) return; if(document.hidden){ pendGuarda(); tick(); } else if(!saving) sync().catch(()=>{}); });
+    addEventListener("pagehide",pendGuarda);
     addEventListener("beforeunload",e=>{ if(ready&&(saving||sujos().length)){ e.preventDefault(); e.returnValue=""; } });
   }
 
   window.DB={
     async entrar(user,senha){
       TOKEN=await rpc("login",{p_user:user,p_senha:senha});
-      expirou=false; await loadAll(); ready=true; iniciar();
+      expirou=false; await loadAll(); await pendRecupera(); ready=true; iniciar();
       ultimoUso=ultimoGravado=Date.now(); sessGravar({token:TOKEN,user,ver:VERSAO,uso:ultimoUso});
       status("✓ Conectado — alterações são salvas automaticamente","var(--good)");
     },
-    async sair(){ sessApagar(); if(TOKEN) await rpc("logout",{p_token:TOKEN}); TOKEN=null; ready=false; },
+    salvarJa(){ pendGuarda(); return tick(); }, // venda registrada: não espera o próximo ciclo
+    async sair(){ if(ready){ pendGuarda(); await tick(); } sessApagar(); if(TOKEN) await rpc("logout",{p_token:TOKEN}); TOKEN=null; ready=false; },
     async senhaUsuarioOk(user,senha){ return !!(await rpc("conferir_senha_usuario",{p_token:TOKEN,p_user:user,p_senha:senha})); },
     async senhaAdminOk(senha){ return !!(await rpc("conferir_senha_admin",{p_token:TOKEN,p_senha:senha})); },
     async definirSenha(user,atual,nova){ await rpc("definir_senha",{p_token:TOKEN,p_user:user,p_atual:atual,p_nova:nova}); },
@@ -6337,7 +6459,7 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
     try{
       const {data,error}=await sb.rpc("estado_ler",{p_token:s.token}); // sem modal de "sessão encerrada" se o token não vale mais
       if(error) throw error;
-      TOKEN=s.token; (data||[]).forEach(applyRow);
+      TOKEN=s.token; (data||[]).forEach(applyRow); await pendRecupera();
       const u=USERS.find(x=>x.id===s.user); if(!u||u.ativo===false) throw new Error("usuario");
       SESSION=u; expirou=false; ready=true; iniciar(); marcaUso(); startApp();
       status("✓ Conectado — alterações são salvas automaticamente","var(--good)");
