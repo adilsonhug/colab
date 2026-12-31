@@ -2614,7 +2614,7 @@ function viewPDV(){
 
 /* ---------------- CUPOM DA VENDA (não fiscal) — impressora térmica 80 mm ou 58 mm ----------------
    Dados da loja ficam em CONFIG.cupom (o administrador edita em "Dados do cupom"). */
-const CUPOM_PADRAO={nome:"COLAB",sub:"Roupas que movem você",cnpj:"68.537.848/0001-98",end:"Chapecó · SC",tel:"",insta:"@zero1clothing",rodape:"Trocas em até 7 dias com este cupom e a etiqueta na peça.",rodapeOnline:"Trocas em até 7 dias (válido para compras online).",larg:80};
+const CUPOM_PADRAO={nome:"COLAB.",sub:"Roupas que movem você",cnpj:"68.537.848/0001-98",end:"Chapecó · SC",tel:"",insta:"@zero1clothing",rodape:"Trocas em até 7 dias com este cupom e a etiqueta na peça.",rodapeOnline:"Trocas em até 7 dias (válido para compras online).",larg:80};
 const cupomCfg=()=>{ const c={...CUPOM_PADRAO,...(CONFIG.cupom||{})}; if(!String(c.cnpj||"").trim()) c.cnpj=CUPOM_PADRAO.cnpj; if(!String(c.insta||"").trim()) c.insta=CUPOM_PADRAO.insta; return c; };
 const instaUser=c=>String(c.insta||"").trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i,"").replace(/^@/,"").replace(/[\/?#].*$/,"");
 const cupomAuto=()=>localStorage.getItem("colab_cupom_auto")!=="0";
