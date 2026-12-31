@@ -708,6 +708,7 @@ natalAplica();
 
 /* ---------------- VIEWS ---------------- */
 function route(){
+  PDV.guarda?.(); // saindo da Nova venda (ou redesenhando): não perde cliente, pagamento, desconto…
   if(NAV.some(i=>i.id===current&&i.admin)&&SESSION.role!=="admin") current="dash"; // abas só do administrador
   const titles={dash:"Painel",pdv:"Nova venda",vendas:"Vendas & Caixa",estoque:"Estoque",entradas:"Relatório de entradas",importar:"Importar nota / cupom",inventario:"Inventário",despesas:"Despesas",fech:"Fechamento do mês",comissao:"Comissão",saidas:"Condicional e costureira",folha:"Vendas para funcionários — desconto em folha",trocas:"Trocas, devoluções e crédito de clientes",parcerias:"Parcerias e permutas",clientes:"Clientes e cashback",loja:"Loja virtual — site e pedidos",caixa:"Caixa — abertura e fechamento",conta:SESSION.role==="admin"?"Painel de controle — usuários":"Minha conta"};
   $("#pageTitle").textContent=titles[current]; natalAplica();
@@ -2162,6 +2163,8 @@ function askAdminPw(onOk,msg){
 
 function agoraStr(){return new Date().toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"});}
 let PDV={cart:[],ultima:null};
+// chegou estoque novo de outro computador: as peças do carrinho passam a apontar para os produtos novos (senão a venda não dá baixa)
+function religaCart(){ PDV.cart.forEach(i=>{ const l=ESTOQUE.filter(p=>p.sku===i.p.sku), n=l.find(p=>(p.ean||"")===(i.p.ean||""))||l[0]||(i.p.ean&&ESTOQUE.find(p=>p.ean===i.p.ean)); if(n) i.p=n; }); }
 // peças que saem da loja e voltam: condicional (cliente leva para provar) ou costureira (ajuste).
 // Enquanto estão fora, saem do estoque disponível (p.qtd) e ficam contadas em p.fora.
 let SAIDAS=[];
@@ -2226,6 +2229,7 @@ async function modalPix(valor,txid,onPago){
   }catch(e){ if($("#px_qr")) $("#px_qr").innerHTML='<span class="hint" style="text-align:center">Sem internet para desenhar o QR. Use o “Copiar” e envie o código ao cliente.</span>'; }
 }
 function viewPDV(){
+  PDV.guarda?.(); const quieto=PDV.quieto; PDV.quieto=false; // redesenhou sozinha: guarda o que já foi preenchido
   const isAdmin=SESSION.role==="admin";
   const vendedores=USERS.filter(u=>u.ativo);
   const cart=PDV.cart;
@@ -2476,14 +2480,29 @@ function viewPDV(){
     split=[{pay:p,valor:0},{pay:PAGS_SPLIT.find(x=>x!==p)||"Dinheiro",valor:0}]; drawSplit(); $("#v_split [data-sv]")?.focus(); });
   drawCli();
   $("#v_abrecx")?.addEventListener("click",()=>modalAbrirCaixa(()=>$("#v_cxbar")?.remove()));
-  $("#v_clear").addEventListener("click",()=>{PDV.cart=[];PDV.ultima=null;PDV.pref=null;viewPDV();}); // limpar também solta o pedido do site
+  $("#v_clear").addEventListener("click",()=>{PDV={cart:[],ultima:null};viewPDV();}); // limpar também solta o pedido do site
   $("#v_cupom")?.addEventListener("click",()=>imprimirCupom(PDV.ultima));
   $("#v_cupcfg")?.addEventListener("click",()=>modalCupomCfg());
   $("#v_ver")?.addEventListener("click",()=>{current="vendas";renderNav();route();});
   $("#v_wa")?.addEventListener("click",()=>abrirAgradecimento(PDV.ultima));
   if(PDV.pref&&PDV.pref.pay) $("#v_pay").value=PDV.pref.pay; // veio do retorno de funcionário: já em desconto em folha
   if(PDV.pref&&PDV.pref.vend&&[...$("#v_vend").options].some(o=>o.value===PDV.pref.vend)) $("#v_vend").value=PDV.pref.vend; // pedido do site: quem atendeu
-  draw(); setTimeout(()=>$("#v_code")?.focus(),50);
+  // rascunho da venda: volta tudo o que estava preenchido (Limpar e venda registrada começam do zero; pedido do site / vale novo também)
+  const CAMPOS=["v_code","v_tel","v_cli","v_vend","v_pay","v_tipo","v_frete","v_pct","v_desc","v_vale"], elTel=$("#v_tel"), dataPad=$("#v_data").value, prefAtual=PDV.pref;
+  const f=PDV.form; PDV.form=null;
+  if(f&&f.pref===prefAtual){
+    CAMPOS.forEach(id=>{ const x=$("#"+id), v=f.val[id]; if(!x||v==null) return; if(x.tagName!=="SELECT"||[...x.options].some(o=>o.value===v)) x.value=v; });
+    if(f.data) $("#v_data").value=f.data;
+    descModo=f.descModo; usaCb=f.usaCb; nomeAuto=f.nomeAuto; split=f.split;
+    if(f.descAberto){ $("#v_descbtn").hidden=true; $("#v_descbox").hidden=false; }
+    drawCli(); if(f.promo!=null&&$("#v_promo")) $("#v_promo").checked=f.promo;
+    if(split) drawSplit();
+  }
+  PDV.guarda=()=>{ if(!elTel.isConnected) return;
+    const d=$("#v_data").value;
+    PDV.form={pref:prefAtual,val:Object.fromEntries(CAMPOS.map(id=>[id,$("#"+id)?.value])),data:d!==dataPad?d:"",descModo,usaCb,nomeAuto,split,
+      descAberto:!$("#v_descbox").hidden,promo:$("#v_promo")?$("#v_promo").checked:null}; };
+  draw(); if(!quieto) setTimeout(()=>$("#v_code")?.focus(),50);
 
   $("#v_save").addEventListener("click",()=>{
     if(!cart.length) return msg("Bipe pelo menos um produto.");
@@ -3562,6 +3581,7 @@ function modalRetornoSaida(s){
     closeModal();
     if(vendidas.length){
       // valor combinado na saída vai para a venda; item genérico entra em linha própria, com o nome digitado
+      if(!PDV.cart.length) PDV.form=null; // carrinho vazio: não herda o cliente de um rascunho antigo
       vendidas.forEach(({p,qtd,preco,nome,pagoAntes})=>{ if(ehGenerico(p)){ for(let n=0;n<qtd;n++) PDV.cart.push({p,qtd:1,preco,nome,...(pagoAntes?{pagoAntes}:{})}); return; }
         const nm=String(nome||"").trim()&&nome.trim()!==p.nome?nome.trim():"";
         if(pagoAntes){ PDV.cart.push({p,qtd,preco,pagoAntes,...(nm?{nome:nm}:{})}); return; }
@@ -6169,7 +6189,7 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
   const KEYS={
     usuarios:  [()=>USERS,       v=>{USERS=v;}],
     vendas:    [()=>VENDAS,      v=>{VENDAS=v;}],
-    estoque:   [()=>ESTOQUE,     v=>{ESTOQUE=v;}],
+    estoque:   [()=>ESTOQUE,     v=>{ESTOQUE=v; religaCart();}],
     categorias:[()=>CATEGORIAS,  v=>{CATEGORIAS=v;}],
     ajustes:   [()=>AJUSTES,     v=>{AJUSTES=v;}],
     entradas:  [()=>ENTRADAS,    v=>{ENTRADAS=v;}],
@@ -6225,6 +6245,7 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
   function refresh(){
     if(busy()){pendingRemote=true;return;}
     pendingRemote=false;
+    PDV.quieto=true; // redesenho automático não rouba o cursor
     if(SESSION){SESSION=USERS.find(u=>u.id===SESSION.id)||SESSION; startApp();}
   }
   // aplica uma linha vinda do banco; devolve true se mudou algo
