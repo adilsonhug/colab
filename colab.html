@@ -5922,9 +5922,9 @@ function modalProduto(pre={}){
         <input class="inp" id="p_tam" placeholder="Outro" title="Outros tamanhos, separados por vírgula" style="width:90px;padding:4px 8px"></div>
       <div id="p_grade" class="grade-tam" hidden></div></div>
     <div class="g g3" style="grid-template-columns:1.2fr 1.5fr 1fr">
-      <div class="field"><label>Marca</label><input class="inp" id="p_marca" list="p_marcas" placeholder="Ex.: Puma">
+      <div class="field"><label>Marca <span class="req">*</span></label><input class="inp" id="p_marca" list="p_marcas" placeholder="Ex.: Puma">
         <datalist id="p_marcas">${marcasCad().map(m=>`<option value="${esc(m)}">`).join("")}</datalist></div>
-      <div class="field"><label>Fornecedor</label><input class="inp" id="p_forn" list="p_forns" placeholder="Ex.: Ogochi">
+      <div class="field"><label>Fornecedor <span class="req">*</span></label><input class="inp" id="p_forn" list="p_forns" placeholder="Ex.: Ogochi">
         <datalist id="p_forns">${forns.map(f=>`<option value="${esc(f)}">`).join("")}</datalist></div>
       <div class="field"><label>Data da entrada</label><input class="inp" id="p_data" type="date" value="${hojeISO()}"></div>
     </div>
@@ -6037,10 +6037,10 @@ function modalProduto(pre={}){
     $("#p_qlbl").innerHTML='Qtd. que chegou <span class="req">*</span>';
     $("#p_save").textContent="Dar entrada no estoque";
     $("#p_nome").value=p.nome; sku.value=p.sku; $("#p_cat").value=p.cat; $("#p_cor").value=p.cor||""; $("#p_modelo").value=p.modelo||""; $("#p_modhint").innerHTML=""; selTams.clear(); tam.value=p.tam||""; marcaTam();
-    $("#p_marca").value=p.marca||"";
+    $("#p_marca").value=p.marca||""; $("#p_marca").disabled=!!String(p.marca||"").trim(); // cadastro antigo sem marca: dá para preencher aqui
     $("#p_min").value=p.min;
     const hist=ENTRADAS.filter(e=>e.sku===p.sku).sort((a,b)=>b.data.localeCompare(a.data)), ult=hist[0];
-    $("#p_forn").value=ult?ult.forn:"";
+    { const f=ult&&ult.forn&&ult.forn!=="—"?ult.forn:fornDe(p); $("#p_forn").value=f==="—"?"":f; }
     pCusto.value=ADM()&&(ult?ult.custo:p.custo)?(+(ult?ult.custo:p.custo)).toFixed(2).replace(".",","):"";
     pCusto.placeholder=ADM()?"0,00":"mantém o atual";
     pPreco.value=p.preco.toFixed(2).replace(".",","); pMk.value=""; pFromPreco();
@@ -6073,6 +6073,10 @@ function modalProduto(pre={}){
   const pedeSenha=(fn,msg)=>SESSION.role==="admin"?fn():askAdminPw(fn,msg);
   $("#p_save").addEventListener("click",()=>{
     const err=m=>{$("#p_err").textContent=m;};
+    // marca (sai na etiqueta) e fornecedor são obrigatórios; usa a grafia da marca já cadastrada
+    const mTxt=$("#p_marca").value.trim(), marca=marcasCad().find(x=>x.toLowerCase()===mTxt.toLowerCase())||mTxt;
+    const faltaMF=()=>{ const f=$("#p_forn").value.trim(), c=!marca?"#p_marca":!f||f==="—"?"#p_forn":""; if(!c) return false;
+      $(c).focus(); err(c==="#p_marca"?"Informe a marca: ela sai na etiqueta.":"Informe o fornecedor."); return true; };
     const forn=$("#p_forn").value.trim()||"—", data=$("#p_data").value||hojeISO();
     const custoIn=parseNum(pCusto.value), preco=+(parseNum(pPreco.value)||NaN).toFixed(2);
     const qtd=parseInt($("#p_qtd").value), min=parseInt($("#p_min").value)||0;
@@ -6080,10 +6084,11 @@ function modalProduto(pre={}){
     if(existente){ // ---- reposição
       const p=existente;
       if(isNaN(qtd)||qtd<=0) return err("Informe a quantidade que chegou.");
+      if(faltaMF()) return;
       if(isNaN(preco)||preco<=0) return err("Informe o preço de venda.");
       const custo=custoIn>0?custoIn:p.custo;
       const gravar=()=>{
-        p.qtd+=qtd; p.custo=custo; p.preco=preco; p.min=min; if(forn!=="—")p.forn=forn;
+        p.qtd+=qtd; p.custo=custo; p.preco=preco; p.min=min; if(forn!=="—")p.forn=forn; if(!String(p.marca||"").trim())p.marca=marca;
         ENTRADAS.unshift({id:ENTRADAS.length+1,data,forn,sku:p.sku,nome:p.nome,qtd,custo,preco});
         closeModal();
         if(current==="entradas") route(); else {EF=novoEF(); ESTQ_HL=ESTOQUE.indexOf(p); current="estoque"; renderNav(); route();
@@ -6099,7 +6104,7 @@ function modalProduto(pre={}){
     // ---- produto novo
     const ts=tamsSel();
     if(ts.length>1){ // ---- grade: um produto por tamanho
-      const base={nome:$("#p_nome").value.trim(), cat:$("#p_cat").value, cor:$("#p_cor").value.trim(), marca:$("#p_marca").value.trim(),
+      const base={nome:$("#p_nome").value.trim(), cat:$("#p_cat").value, cor:$("#p_cor").value.trim(), marca,
         custo:custoIn||0, preco, min, forn:forn!=="—"?forn:""};
       const mDig=normModelo($("#p_modelo").value);
       const skuBase=!skuManual&&mDig&&ESTOQUE.some(x=>modeloDe(x)===mDig)?mDig:sku.value.trim().toUpperCase(); // tamanhos novos de um modelo seguem o código dele
@@ -6107,6 +6112,7 @@ function modalProduto(pre={}){
       if(!skuBase) return err("Informe o código do produto.");
       base.modelo=modeloPadrao($("#p_modelo").value,base.nome,base.cor,skuBase); // a grade inteira fica ligada pelo código base
       if(!base.cor) return err("Informe a cor.");
+      if(faltaMF()) return;
       if(isNaN(preco)||preco<=0) return err("Informe o preço de venda.");
       const novos=ts.map(t=>({...base,sku:`${skuBase}-${String(t).toUpperCase().replace(/\s+/g,"")}`,tam:t,qtd:Math.max(0,qtdTam[t]??1)}));
       const rep=novos.find(d=>ESTOQUE.some(p=>p.sku===d.sku)); if(rep) return err(`O código ${rep.sku} já existe. Mude o código base.`);
@@ -6123,7 +6129,7 @@ function modalProduto(pre={}){
       return;
     }
     const d={ean:$("#p_ean").value.trim(), nome:$("#p_nome").value.trim(), sku:sku.value.trim().toUpperCase(),
-      cat:$("#p_cat").value, cor:$("#p_cor").value.trim(), tam:ts[0]||"", marca:$("#p_marca").value.trim(),
+      cat:$("#p_cat").value, cor:$("#p_cor").value.trim(), tam:ts[0]||"", marca,
       custo:custoIn||0, preco, qtd:Math.max(0,qtd||0), min, forn:forn!=="—"?forn:""};
     const mDig=normModelo($("#p_modelo").value);
     // tamanho novo de uma peça já cadastrada (modelo escolhido ou código base digitado): código vira BASE-TAMANHO
@@ -6137,6 +6143,7 @@ function modalProduto(pre={}){
     if(ESTOQUE.some(p=>p.sku===d.sku)) return err("Esse código já existe. Use outro (ex.: inclua cor e tamanho).");
     if(!d.cor) return err("Informe a cor.");
     if(!d.tam) return err("Escolha o tamanho.");
+    if(faltaMF()) return;
     if(isNaN(d.preco)||d.preco<=0) return err("Informe o preço de venda.");
     pedeSenha(()=>{
       if(!d.ean) d.ean=gerarEAN(); // sem código do fornecedor: código interno da loja
